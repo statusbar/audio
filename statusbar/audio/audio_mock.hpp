@@ -96,6 +96,7 @@ class MockOutputStream : public OutputStream
         int callback_return_value{0};                 ///< Value to inject from callback (for error testing)
         bool capture_output{true};                    ///< Whether to capture output samples
         size_t max_capture_frames{0};                 ///< Max frames to capture (0 = unlimited)
+        bool manual_steps{false};                     ///< start() runs no thread; step() runs each period
     };
 
     /// @param device Device info for this stream
@@ -128,6 +129,14 @@ class MockOutputStream : public OutputStream
     /// and does not ask the stream to stop, so a caller (a test) needs
     /// neither a sleep nor a guess at how long the callbacks take.
     void wait_until_stopped();
+
+    /// With MockConfig::manual_steps, run up to @p periods callback periods
+    /// on the caller's thread, one after another with no waiting, so a test
+    /// drives the stream on synthetic time. Stops early when the stream
+    /// stops (stop(), max_callbacks, or the callback asked for it).
+    /// @param periods Periods to run
+    /// @return Periods run
+    auto step(size_t periods) -> size_t;
 
     auto is_running() const noexcept -> bool override { return running_; }
 
@@ -194,8 +203,19 @@ class MockOutputStream : public OutputStream
     // Scratch storage for building AudioCallbackParams
     std::vector<OutputAudioBufferFloat> callback_output_buffers_;
 
+    // One period's samples for every channel, and a pointer into it per channel
+    std::vector<float> scratch_;
+    std::vector<float*> out_ptrs_;
+
     std::thread simulation_thread_;
 
+    [[nodiscard]] auto frames_per_callback() const noexcept -> uint32_t { return effective_period_frames(); }
+    void prepare_start(AudioCallbackFloat&& callback);
+    void reset_counters_and_capture();
+    void launch_simulation_thread();
+    void allocate_period_buffers();
+    auto run_period() -> bool;
+    void count_period(uint32_t frames);
     void prepare_output_buffers(std::vector<float*>& out_ptrs, std::vector<float>& scratch, uint32_t frames);
     auto invoke_callback_and_check(std::vector<float*>& out_ptrs, uint32_t frames) -> bool;
     void capture_output(std::vector<float*> const& out_ptrs, uint32_t frames);

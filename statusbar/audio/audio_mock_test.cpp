@@ -255,6 +255,69 @@ TEST(mock_output, error_on_start)
     EXPECT_FALSE(stream.is_running());
 }
 
+TEST(mock_output, manual_steps_run_on_the_callers_thread)
+{
+    auto device = make_mock_device("Test", "test", 0, 1);
+    AudioConfig config{.sample_rate = SampleRate::Rate_48000, .channels = 1, .buffer_frames = 256};
+    MockOutputStream stream(device, config, MockOutputStream::MockConfig{.callback_frames = 64, .manual_steps = true});
+
+    // Not started: nothing to run
+    EXPECT_EQ(stream.step(3), 0U);
+
+    auto const caller = std::this_thread::get_id();
+    bool same_thread = true;
+    float next = 0.0F;
+    auto result = stream.start([&](AudioCallbackParamsFloat const& params) -> statusbar::Status {
+        same_thread = same_thread && std::this_thread::get_id() == caller;
+        for (float& sample : params.output_buffers[0].sample) {
+            sample = next;
+            next += 1.0F;
+        }
+        return statusbar::success();
+    });
+    EXPECT_TRUE(result.has_value());
+    EXPECT_TRUE(stream.is_running());
+    EXPECT_EQ(stream.callback_count(), 0U);
+
+    EXPECT_EQ(stream.step(3), 3U);
+    EXPECT_TRUE(same_thread);
+    EXPECT_EQ(stream.callback_count(), 3U);
+    EXPECT_EQ(stream.total_frames(), 192U);
+    EXPECT_EQ(stream.stream_time(), 192.0 / 48000.0);
+    EXPECT_EQ(stream.get_output_channel(0).size(), 192U);
+    EXPECT_EQ(stream.get_output_channel(0).back(), 191.0F);
+
+    stream.stop();
+    EXPECT_FALSE(stream.is_running());
+    EXPECT_EQ(stream.step(1), 0U);
+}
+
+TEST(mock_output, manual_steps_stop_early)
+{
+    auto device = make_mock_device("Test", "test", 0, 1);
+    AudioConfig config{.sample_rate = SampleRate::Rate_48000, .channels = 1, .buffer_frames = 256};
+
+    // max_callbacks ends the run part-way through a step
+    MockOutputStream limited(
+        device, config, MockOutputStream::MockConfig{.callback_frames = 32, .max_callbacks = 5, .manual_steps = true});
+    EXPECT_TRUE(limited.start([](AudioCallbackParamsFloat const&) { return statusbar::success(); }).has_value());
+    EXPECT_EQ(limited.step(10), 5U);
+    EXPECT_FALSE(limited.is_running());
+
+    // So does a callback that asks to stop; its period is not counted
+    MockOutputStream asked(device, config, MockOutputStream::MockConfig{.callback_frames = 32, .manual_steps = true});
+    size_t calls = 0;
+    EXPECT_TRUE(asked
+                    .start([&calls](AudioCallbackParamsFloat const&) -> statusbar::Status {
+                        return ++calls < 3 ? statusbar::success() : statusbar::failure(AudioError::StreamNotRunning);
+                    })
+                    .has_value());
+    EXPECT_EQ(asked.step(10), 2U);
+    EXPECT_EQ(calls, 3U);
+    EXPECT_FALSE(asked.is_running());
+    EXPECT_EQ(asked.total_frames(), 64U);
+}
+
 TEST(mock_output, already_running)
 {
     auto device = make_mock_device("Test", "test", 0, 2);

@@ -92,6 +92,17 @@ auto MockOutputStream::start(AudioCallbackFloat&& callback) -> Status
         return failure(mock_config_.error_on_start);
     }
 
+    prepare_start(std::move(callback));
+    if (mock_config_.manual_steps) {
+        return success();
+    }
+
+    launch_simulation_thread();
+    return success();
+}
+
+void MockOutputStream::prepare_start(AudioCallbackFloat&& callback)
+{
     // Join a thread left over from a prior self-stop (max_callbacks reached);
     // assigning over a joinable std::thread would terminate the process.
     if (simulation_thread_.joinable()) {
@@ -100,6 +111,12 @@ auto MockOutputStream::start(AudioCallbackFloat&& callback) -> Status
 
     callback_ = std::move(callback);
     running_ = true;
+    reset_counters_and_capture();
+    allocate_period_buffers();
+}
+
+void MockOutputStream::reset_counters_and_capture()
+{
     callback_count_ = 0;
     total_frames_ = 0;
     stream_time_.publish(0.0);
@@ -108,8 +125,10 @@ auto MockOutputStream::start(AudioCallbackFloat&& callback) -> Status
     for (auto& buf : output_buffers_) {
         buf.clear();
     }
+}
 
-    // Start simulation thread
+void MockOutputStream::launch_simulation_thread()
+{
     simulation_thread_ = std::thread([this]() -> void {
 #if __cpp_exceptions
         try {
@@ -125,8 +144,6 @@ auto MockOutputStream::start(AudioCallbackFloat&& callback) -> Status
         }
 #endif
     });
-
-    return success();
 }
 
 void MockOutputStream::wait_until_stopped()
@@ -174,40 +191,53 @@ auto MockOutputStream::has_output() const -> bool
     return false;
 }
 
+auto MockOutputStream::step(size_t const periods) -> size_t
+{
+    size_t done = 0;
+    while (done < periods && running_ && run_period()) {
+        ++done;
+    }
+    return done;
+}
+
+void MockOutputStream::allocate_period_buffers()
+{
+    scratch_.assign(static_cast<size_t>(frames_per_callback()) * config_.channels, 0.0F);
+    out_ptrs_.assign(config_.channels, nullptr);
+    callback_output_buffers_.resize(config_.channels);
+}
+
+auto MockOutputStream::run_period() -> bool
+{
+    if (mock_config_.max_callbacks > 0 && callback_count_ >= mock_config_.max_callbacks) {
+        running_ = false;
+        return false;
+    }
+    prepare_output_buffers(out_ptrs_, scratch_, frames_per_callback());
+    if (!invoke_callback_and_check(out_ptrs_, frames_per_callback())) {
+        running_ = false;
+        return false;
+    }
+    capture_output(out_ptrs_, frames_per_callback());
+    count_period(frames_per_callback());
+    return true;
+}
+
+void MockOutputStream::count_period(uint32_t const frames)
+{
+    double const sample_rate = static_cast<double>(static_cast<uint32_t>(config_.sample_rate));
+    ++callback_count_;
+    total_frames_ += frames;
+    stream_time_.publish(static_cast<double>(total_frames_) / sample_rate);
+}
+
 auto MockOutputStream::simulation_loop() -> void
 {
-    uint32_t const frames_per_callback = mock_config_.callback_frames > 0 ? mock_config_.callback_frames : config_.buffer_frames;
-
-    // Allocate scratch buffers for callback
-    std::vector<float> scratch(static_cast<size_t>(frames_per_callback) * config_.channels);
-    std::vector<float*> out_ptrs(config_.channels);
-
-    // Pre-allocate callback output buffer structs
-    callback_output_buffers_.resize(config_.channels);
-
     // Calculate callback interval for latency simulation
     double const sample_rate = static_cast<double>(static_cast<uint32_t>(config_.sample_rate));
-    auto callback_interval = std::chrono::microseconds(static_cast<long long>(frames_per_callback / sample_rate * 1000000.0));
+    auto callback_interval = std::chrono::microseconds(static_cast<long long>(frames_per_callback() / sample_rate * 1000000.0));
 
-    while (running_) {
-        if (mock_config_.max_callbacks > 0 && callback_count_ >= mock_config_.max_callbacks) {
-            running_ = false;
-            break;
-        }
-
-        prepare_output_buffers(out_ptrs, scratch, frames_per_callback);
-
-        if (!invoke_callback_and_check(out_ptrs, frames_per_callback)) {
-            running_ = false;
-            break;
-        }
-
-        capture_output(out_ptrs, frames_per_callback);
-
-        ++callback_count_;
-        total_frames_ += frames_per_callback;
-        stream_time_.publish(static_cast<double>(total_frames_) / sample_rate);
-
+    while (running_ && run_period()) {
         if (mock_config_.simulate_latency) {
             std::this_thread::sleep_for(callback_interval);
         }
