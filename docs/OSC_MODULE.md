@@ -59,7 +59,7 @@ storage rather than constructing a new one.
 - `OscBundleElement` — `std::variant<OscMessage, OscBundle>` alias for bundle entries.
 - `OscArgument` — type-tagged value (`std::variant` over `int32_t`, `float`, `double`, `int64_t`, `std::string`, `std::vector<uint8_t>`, `NtpTimetag`, `std::monostate`). Constructed via `make_int32` / `make_float` / `make_string` / `make_blob` / `make_timetag` / `make_true` / `make_false` / `make_nil` / `make_impulse` / `make_avb_timetag`; inspected via `as_int32()` … `as_blob()` (all return `StatusValue<T>`) or `visit(callable)`.
 - `NtpTimetag` — 64-bit NTP-format timetag (`seconds` + `fraction` as `ieee::quadlet_t`s, big-endian on the wire). `NtpTimetag::immediate()` is the OSC "execute now" sentinel `0x0000000000000001`; `is_immediate()` / `is_zero()` test it.
-- `OscError` / `osc_error_category()` / `make_error_code(OscError)` — `enum class` registered as `std::is_error_code_enum`; category name `"statusbar.osc"`. Codes cover address, type-tag, alignment, framing, and buffer-bounds failures.
+- `OscError` / `osc_error_category()` / `make_error_code(OscError)` — `enum class` registered as `std::is_error_code_enum`; category name `"statusbar.osc"`. Codes cover address, type-tag, alignment, framing, buffer-bounds and bundle-depth (`bundle_too_deep`) failures.
 - `type_tag::*` — `constexpr char` constants (`int32`, `float32`, `string`, `blob`, `int64`, `timetag`, `float64`, `true_val`, `false_val`, `nil`, `impulse`, `avb_time`) for the implemented tag characters.
 
 The address pattern itself is plain `std::string` / `std::string_view`;
@@ -105,7 +105,7 @@ int main()
 ## Headers
 
 - `statusbar/osc/osc.hpp` — module header; consumers `#include` this.
-- `statusbar/osc/osc_base.hpp` — `NtpTimetag`, the `type_tag::*` character constants, `OSC_BUNDLE_ID`, length limits, and the `osc_round_up` / `osc_padded_string_size` / `osc_padded_blob_size` alignment helpers.
+- `statusbar/osc/osc_base.hpp` — `NtpTimetag`, the `type_tag::*` character constants, `OSC_BUNDLE_ID`, length limits, `OSC_MAX_BUNDLE_DEPTH`, and the `osc_round_up` / `osc_padded_string_size` / `osc_padded_blob_size` alignment helpers.
 - `statusbar/osc/osc_error.hpp` — `OscError` enum, `OscErrorCategory`, `osc_error_category()`, `make_error_code()`.
 - `statusbar/osc/osc_argument.hpp` — `OscArgument` plus the `OscArgumentValue` variant alias.
 - `statusbar/osc/osc_message.hpp` — `OscMessage`.
@@ -126,7 +126,7 @@ int main()
 - Buffer-bounds failures surface as `OscError::buffer_overflow` (serializer ran out of destination space) or `OscError::buffer_underflow` (deserializer ran out of source bytes); string fields missing a `\0` terminator yield `OscError::string_not_terminated`.
 - Address-pattern matching (the OSC wildcard grammar — `?`, `*`, `[...]`, `{a,b}`) is **not** provided. Consumers dispatch on `OscMessage::address()` themselves.
 - `OscMessage` and `OscBundle` allocate via `std::pmr::vector`; pass a `std::pmr::memory_resource*` to the constructor to redirect allocation (e.g. into a `std::pmr::monotonic_buffer_resource` for hot-path use). The `osc_deserialize_message(buffer, OscMessage&, bytes_consumed)` overload reuses an existing message's capacity for allocation-light reparsing — call `reserve_arguments(n)` at init time.
-- Bundles recurse: the deserializer walks nested bundles directly with no explicit depth cap. Use trusted input or wrap parsing in a stack-guard if exposing it to untrusted network data.
+- **Bundle depth is capped.** The deserializer walks nested bundles recursively, with the top-level bundle at depth 0. A bundle nested more than 32 levels below it (`OSC_MAX_BUNDLE_DEPTH` in `osc_base.hpp`) fails with `OscError::bundle_too_deep`, so a hostile packet cannot overflow the stack. The `osc_deserializer_fuzzer` drives this decoder.
 - `NtpTimetag::immediate()` is the OSC "execute now" sentinel (`seconds == 0`, `fraction == 1`); a zero timetag is distinct and is reported by `is_zero()`. Seconds are NTP epoch (1900-01-01 UTC), not Unix epoch.
 - `osc_parse(buffer)` returns a `std::variant<OscMessage, OscBundle>` based on the leading bytes (`#bundle…` → bundle; `/…` → message). Other leading bytes yield `OscError::invalid_message`.
 - `OscArgument::as_bool()` accepts `T`, `F`, **and** an `int32` argument (non-zero → true) — convenient when peer encoders use integers for booleans.

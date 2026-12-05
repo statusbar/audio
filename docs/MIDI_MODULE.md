@@ -140,6 +140,7 @@ int main(int argc, char** argv)
 - **SMF versions:** `read_midi_file()` and `MidiFileWriter` cover Type 0 (single track) and Type 1 (multi-track, simultaneous) files. Type 2 is not handled — passing a Type 2 header through the writer will produce a syntactically valid Type 2 file but the reader has no special semantics for it.
 - **Division field:** `read_midi_file()` and `write_header()` pass the 16-bit `division` value through untouched. Ticks-per-quarter and SMPTE forms are not interpreted by the module; callers handle the bit layout themselves.
 - **Running status:** the live parser, the file reader, and the file writer all honour MIDI running status. The writer suppresses the status byte when the next channel message has the same status as the previous one; any sysex or meta event resets running status to `0` per the SMF spec.
+- **Data bytes are checked in files:** `read_midi_file()` treats a channel-message data byte of `0x80` or above as an error. It calls `on_error(MidiError::unexpected_byte)` and drops that message, on both the explicit-status and the running-status path, so the track bytes `90 FF FF` produce no note. `MidiMatrix` also ignores a note number outside 0–127, and `note_count()` returns 0 for an out-of-range note or channel, so a hand-built `MidiMessage` cannot index past its 16 × 128 tables either.
 - **Realtime bytes interleave:** `MidiParser` emits any byte `>= 0xF8` immediately as a one-byte `MidiMessage` without disturbing the in-progress message or running status — same rule as the MIDI 1.0 hardware spec.
 - **Variable-length quantities:** `detail::read_vlq` / `write_vlq` cap VLQs at four bytes (28 bits, the SMF maximum). Longer encodings return `MidiError::invalid_vlq`.
 - **Sysex capacity is compile-time:** `SysexMessage<MaxSize>` and `MidiParser<MaxSysex>` carry a `std::array<uint8_t, MaxSize>` inline. `MaxSize` defaults to 1024; bump it as a template argument if you need larger payloads. Overflow during stream parsing fires `on_error(MidiError::buffer_overflow)` and discards the in-progress sysex.
@@ -149,6 +150,27 @@ int main(int argc, char** argv)
 - **`MidiMatrix` thresholds:** sustain (`CC 64`) tracks `>= 64` as "down" per the MIDI 1.0 spec; `CC 123` (all notes off) clears the channel's note counts. Other "all sound off" / "all controllers off" controllers are not specially recognised.
 - **Real-time / RT-safety:** `MidiMessage`, `MidiMatrix`, `data_byte_count()`, and `MidiParser` (parsing only) perform no allocation and no I/O, and are suitable for use in an audio callback once the parser instance and its callbacks are constructed. `MidiFileWriter`, `read_midi_file()`, `process_midi_file()`, and `make_fileshow_callbacks()` are not RT-safe — they invoke user lambdas, the writer dereferences a `MutableBuffer`, and `fileshow` formats to a `FILE*`.
 - **Reproducibility:** `MidiFileWriter` output is deterministic for a given input sequence: the same calls in the same order produce byte-identical files (the `MTrk` length is the live track-data byte count, and running-status suppression is purely a function of the message stream).
+
+## Tools and fuzzers
+
+Two command-line tools ship in the runtime package. Both read the whole
+file into a fixed 64 KiB buffer and refuse anything larger.
+
+- `statusbar-midi-show --file=song.mid` (`midi_show_tool.cpp`) reads a
+  Standard MIDI File with `read_midi_file()` and prints the header,
+  every event and every error as text, using
+  `make_fileshow_callbacks(stdout)`.
+- `statusbar-midi-copy --input=in.mid --output=out.mid`
+  (`midi_copy_tool.cpp`) reads a file, passes it through
+  `process_midi_file()` with the default (identity) `MidiFileProcessor`,
+  and writes the result with `MidiFileWriter`. It is a working example
+  of the read-process-write pipeline; with the identity processor the
+  output carries the same events.
+
+Two libFuzzer fuzzers cover the untrusted-byte paths:
+`midi_file_reader_fuzzer` (`read_midi_file()`) and `midi_parser_fuzzer`
+(the byte-at-a-time `MidiParser`). See the package README for how to
+build and run them.
 
 ## Further reading
 

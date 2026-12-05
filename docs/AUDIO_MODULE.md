@@ -4,16 +4,18 @@
 
 Cross-platform low-latency audio I/O: device enumeration, input and
 output streams, sample-format conversion, lock-free ring and
-presentation-time queues for bridging clock domains, BW64 file capture,
-and a mock backend for tests. Native backends are CoreAudio HAL on
+presentation-time queues for bridging clock domains, WAV / RF64 / BW64
+reading and BW64 writing, and a mock backend for tests. Native backends are CoreAudio HAL on
 macOS and ALSA on Linux; everything above the backend is shared.
 
 ## Overview
 
 The module header pulls in the common types, the device manager, the
 abstract `OutputStream` / `InputStream` interfaces, the provider /
-factory hooks, the SPSC ring and presentation queues, the BW64 writer,
-the sample-format converters, and the timing / config helpers. The
+factory hooks, the SPSC ring and presentation queues, the BW64 reader,
+the sample-format converters, the mock backend, and the timing / config
+helpers. The BW64 writer is not in it: include
+`statusbar/audio/audio_bw64_writer.hpp` yourself when you write files. The
 platform-specific backend header (`audio_device_darwin.hpp` or
 `audio_device_linux.hpp`) is selected by `__APPLE__` / `__linux__` and
 supplies the concrete stream implementations behind PIMPL pointers.
@@ -61,7 +63,8 @@ the stream.
 - `OutputStream` / `InputStream` — abstract stream interfaces with `create()` / `start()` / `stop()` / `is_running()` / `config()` / `stream_time()` / `device()` and `effective_sample_rate()` / `effective_period_frames()` / `effective_buffer_frames()`.
 - `IDeviceProvider` / `IStreamFactory` / `ProviderGuard` — pluggable provider interfaces plus an RAII guard for temporarily swapping them.
 - `AudioRing<T>` (+ `AudioRingBase`) — SPSC lock-free non-interleaved ring buffer with `push()` / `pop()` / `peek()` / `skip()` / `available_read()` / `available_write()`; storage comes from a `std::pmr::memory_resource`.
-- `AudioPresentationQueue<T>` (+ `AudioPresentationQueueBase`) — SPSC lock-free time-indexed queue. `write()` deposits samples at a presentation time, `read()` consumes a window starting at `center_time()` and advances; missing slots read as zero.
+- `AudioPresentationQueue<T>` (+ `AudioPresentationQueueBase`) — SPSC lock-free time-indexed queue. `write()` / `write_sample()` deposit samples at a presentation time, `read()` consumes a window starting at `center_time()` and advances, `peek()` looks without consuming, `read_sample()` reads one slot; missing slots read as zero. Each slot remembers the presentation time of the sample it holds (see the notes below).
+- `AudioPresentationQueue<T>::ReadResult` — what `read()` / `peek()` found: `frames_read`, `frames_with_data`, `frames_dropped_racing` (the producer held the slot) and `frames_stale` (the slot held a sample for an earlier time). `frames_read - frames_with_data - frames_dropped_racing - frames_stale` is the count never written.
 - `Bw64Writer` — streaming float32 RIFF/WAVE writer with a BWF `bext` chunk; `open()` / `write_samples()` / `close()`.
 - `parse_bw64()` / `Bw64Info` / `Bw64Format` / `Bw64Bext` — reader for RIFF WAVE, RF64 and BW64 files held in memory (a `MappedFile`, say): the data chunk's offset, declared and available size and whole frames, the fmt chunk with an EXTENSIBLE SubFormat resolved to `Bw64Sample` (16/24/32-bit PCM, 32-bit float), `bext` field by field, and `chna` / `axml` / `iXML` raw; every view points into the span. `bw64_channel_label()` names a channel from the EXTENSIBLE mask.
 - `AudioError` / `AudioErrorCategory` / `audio_error_category()` / `make_error_code()` — error enum registered as `std::is_error_code_enum`.
@@ -142,7 +145,7 @@ int main()
 
 ## Dependencies
 
-- **Statusbar modules:** `status` from `statusbar-core` (`Status` / `StatusValue<T>` thread through `create()` / `start()` / validation / BW64 / convert), `itc` from `statusbar-core` (`itc::Published<double>` exposes `stream_time` from the mock streams), `sg14` from `statusbar-core` (`inplace_function` backs `AudioCallback<T>`); `dsp` from `statusbar-dsp` (`dsp::lround` in `audio_timing.hpp`, `dsp::zero` in `audio_presentation_queue.hpp`).
+- **Statusbar modules:** `status` from `statusbar-core` (`Status` / `StatusValue<T>` thread through `create()` / `start()` / validation / BW64 / convert), `itc` from `statusbar-core` (`itc::Published<double>` exposes `stream_time` from the mock streams), `sg14` from `statusbar-core` (`inplace_function` backs `AudioCallback<T>`); [`dsp`](DSP_MODULE.md), a sibling module in this package (`dsp::lround` in `audio_timing.hpp`, `dsp::zero` in `audio_presentation_queue.hpp`).
 - **System / external:**
   - macOS: `AudioUnit.framework`, `AudioToolbox.framework`, `CoreAudio.framework`, `CoreFoundation.framework`.
   - Linux: `libasound2` (ALSA).
@@ -153,14 +156,40 @@ int main()
 - **Callback is real-time.** On both backends the audio callback runs on a thread that must not block, allocate, take locks, log to stdio, or call APIs that page-fault. `AudioCallback<T>` caps capture state at 64 bytes (`inplace_function<…, 64>`); spilling allocates and will fail to compile-into the slot.
 - **Non-interleaved float32 by default.** `AudioConfig::non_interleaved` is `true` and `format` is `SampleFormat::Float32`; the callback receives one `InputAudioBuffer<T>` / `OutputAudioBuffer<T>` per channel, each holding a per-channel `std::span`. Other formats require conversion via `audio_convert.hpp` before / after the callback.
 - **`start()` / `stop()` are not thread-safe with each other.** Serialize from one thread (typically the owner). All read-only accessors are safe concurrently. `stop()` is idempotent.
+- **Stopping from a control thread while a callback runs.** On macOS, `stop()` decides by thread identity whether it was called from the render thread (`RenderThreadMarker`, `audio_render_thread.hpp`). Only a call from the render thread itself defers the AudioUnit teardown, since stopping there would deadlock; any other thread tears the unit down and waits for the in-flight callback to return.
+- **Restart after a self-stop.** A stream that stopped itself (the callback returned `failure()`, or RT priority was denied) can be started again. On Linux the new callback is published only after the old holder is gone (`replace_callback_holder()` in `audio_callback_holder.hpp`), so the restarted stream runs the new callback instead of silence.
 - **`effective_*` may differ from `config()`.** Both ALSA and CoreAudio negotiate the actual rate, period, and buffer size with hardware. Use `effective_sample_rate()` / `effective_period_frames()` / `effective_buffer_frames()` after `start()` if any downstream code depends on the real values (they return placeholder defaults before `start()` negotiates).
 - **Thread priority is best-effort.** `ThreadPriority::Elevated` tries SCHED_FIFO and silently falls back to normal if the process lacks `CAP_SYS_NICE`; `ThreadPriority::Realtime` requests SCHED_FIFO on the audio thread after `start()` returns; on Linux, if it cannot obtain RT priority the thread stops the stream rather than failing the original `start()` call. On macOS the CoreAudio thread is system-managed.
 - **`AudioRing` and `AudioPresentationQueue` are strictly SPSC.** One producer thread for `push()` / `write()`, one consumer for `pop()` / `read()` / `advance()`; `available_*` / `center_time()` / `can_*` are safe from either side. Storage comes from a `std::pmr::memory_resource` — pass an arena-backed one to guarantee no heap activity in the callback. `AudioRing::push` of fewer channels than the ring holds fills the unspecified channels with silence (write_pos advances for all channels, so they would otherwise expose stale wrapped samples). `AudioPresentationQueue::read` zeros each slot as it consumes it, so late / missing samples appear as silence rather than as data from a previous wrap.
+- **A presentation-queue slot knows which time it holds.** A producer that read `center_time()` before the consumer advanced it could land a sample for a time the consumer had already passed, into a slot that a time one window later maps to. Each slot now stores the presentation time of its sample, written while the producer owns the slot. The producer re-reads the center after taking a slot and gives it back clean if its time has fallen behind. The consumer treats a full slot whose time is not the one it is reading as never written: it drains it, outputs silence and counts it in `ReadResult::frames_stale`. A producer writing a later time takes over a stale full slot; one writing an earlier time never displaces a newer sample. `write()`, `write_sample()`, `read()`, `peek()`, `read_sample()` and `advance()` all follow these rules.
 - **`AudioCallback` return value.** Returning `failure()` from the callback signals the stream to stop. The CoreAudio thread will not call again; the ALSA loop drops out after the current period.
 - **Mocks run a real thread.** `MockOutputStream` / `MockInputStream` spawn a `std::thread` that calls the user callback every `callback_frames` worth of simulated time. Install them through `ProviderGuard` so the swap is undone on destruction. `wait_until_stopped()` blocks until the simulation has stopped by itself (`max_callbacks` reached, or the callback asked for the stop), so a test needs no sleep.
 - **`parse_bw64()` copies nothing.** The result's views point into the span given and are good for as long as it is. A `data` chunk cut short by the end of the span is not an error: `frames` counts what is there and `complete()` is false, so a file still being written reads as far as it goes; every other chunk must be whole (`AudioError::MalformedFile`). 8-bit PCM, 64-bit float, A-law, mu-law and compressed tags are `AudioError::UnsupportedFormat`.
 - **`Bw64Writer` is RIFF, not RF64.** Files larger than 4 GiB are rejected; the RF64 `ds64` extension is not implemented. Samples are channel-interleaved float32 even though stream callbacks are non-interleaved — convert on the way to the writer. `clamp_sample()` maps NaN to `0.0F`; the float-to-int converters rely on it, since propagating NaN through `static_cast<int32_t>` is undefined behaviour.
 
+## Tools and fuzzer
+
+- `statusbar-audio-tool` (`audio_tool.cpp`, installed) records from an
+  input device to a file, plays a file to an output device, or passes
+  input through to output with an optional biquad. The file format is
+  raw 32-bit float, native endian, non-interleaved. Options: `--mode`
+  (`record`, `play`, `passthrough`), `--device`, `--output-device`,
+  `--file`, `--sample-rate`, `--channels`, `--buffer-frames`,
+  `--ring-frames`, `--duration`, and for passthrough `--filter`
+  (`lowpass`, `highpass`, `bandpass`, `notch`, `peak`, `lowshelf`,
+  `highshelf`, `gain`), `--cutoff`, `--q`, `--gain-db`. It is also the
+  worked example of `AudioRing` between an audio callback and a file
+  thread.
+- `statusbar-audio-tone-tool` (`audio_tone_tool.cpp`, build tree only)
+  lists the devices and plays a 2600 Hz sine at -12 dB on the default
+  output until Ctrl-C.
+- `statusbar-thread-priority-tool` (`thread_priority_tool.cpp`, build
+  tree only) opens a stream at each `ThreadPriority` level and reports
+  whether it ran; `Realtime` needs `CAP_SYS_NICE` or root on Linux.
+- `statusbar-audio-input` (`audio_input_example.cpp`, build
+  tree only) is a minimal `InputStream` capture example.
+- `audio_bw64_reader_fuzzer` feeds arbitrary bytes to `parse_bw64()`.
+
 ## Further reading
 
-- [LTC_DESIGN.md](LTC_DESIGN.md) — design notes for the linear-timecode reader/writer built on top of this module.
+- [LTC_MODULE.md](LTC_MODULE.md) — the timecode generator that plays through this module's streams.
