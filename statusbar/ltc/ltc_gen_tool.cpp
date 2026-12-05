@@ -113,6 +113,16 @@ int16_t float_to_int16(float sample)
     return static_cast<int16_t>(clamped * 32767.0f);
 }
 
+/// Print a line of progress or information to stdout, unless --quiet.
+/// Errors go to stderr with std::println and are never quieted.
+template <typename... Args>
+void info(bool quiet, std::format_string<Args...> fmt, Args&&... args)
+{
+    if (!quiet) {
+        std::println(fmt, std::forward<Args>(args)...);
+    }
+}
+
 /// Build argument specifications with bindings to populate Config struct
 auto build_arg_specs(Config& config) -> statusbar::args::ArgumentSpecs
 {
@@ -269,7 +279,7 @@ void write_ltc_file(
         sink.write(frame_samples);
         tc.increment_frame();
         if ((frame_idx + 1) % fps == 0) {
-            std::println("  Progress: {:.1f}%", (frame_idx + 1) * 100.0 / total_frames);
+            info(config.quiet, "  Progress: {:.1f}%", (frame_idx + 1) * 100.0 / total_frames);
         }
     }
 }
@@ -277,18 +287,22 @@ void write_ltc_file(
 // Report the written file and how to open it
 void report_generated_file(Config const& config)
 {
-    auto file_size = std::filesystem::file_size(config.output_file);
-    std::println("\nGeneration complete!");
-    std::println("  File size: {} bytes ({:.2f} MB)", file_size, file_size / (1024.0 * 1024.0));
+    // A pipe or device (--output=/dev/stdout) has no size to report.
+    std::error_code size_error;
+    auto const file_size = std::filesystem::file_size(config.output_file, size_error);
+    info(config.quiet, "\nGeneration complete!");
+    if (!size_error) {
+        info(config.quiet, "  File size: {} bytes ({:.2f} MB)", file_size, file_size / (1024.0 * 1024.0));
+    }
 
     if (config.format == OutputFormat::Wav16) {
-        std::println("\nWAV file ready!");
-        std::println("  Format: 16-bit PCM, mono, {} Hz", config.sample_rate);
-        std::println("  Open directly in any audio software.");
+        info(config.quiet, "\nWAV file ready!");
+        info(config.quiet, "  Format: 16-bit PCM, mono, {} Hz", config.sample_rate);
+        info(config.quiet, "  Open directly in any audio software.");
     } else {
-        std::println("\nTo import into Audacity:");
-        std::println("  1. File > Import > Raw Data...");
-        std::println("  2. Select: 32-bit float, Little-endian, 1 channel, {} Hz", config.sample_rate);
+        info(config.quiet, "\nTo import into Audacity:");
+        info(config.quiet, "  1. File > Import > Raw Data...");
+        info(config.quiet, "  2. Select: 32-bit float, Little-endian, 1 channel, {} Hz", config.sample_rate);
     }
 }
 
@@ -318,7 +332,7 @@ std::optional<int32_t> resolve_time_offset(Config const& config)
         std::println(stderr, "Error: Invalid time offset format. Use HH:MM:SS (e.g., 09:00:00)");
         return std::nullopt;
     }
-    std::println("Time offset: {} (maps to SMPTE 00:00:00:00)", config.time_offset);
+    info(config.quiet, "Time offset: {} (maps to SMPTE 00:00:00:00)", config.time_offset);
     return offset;
 }
 
@@ -330,7 +344,8 @@ struct ServoPlayback
         statusbar::ltc::Generator::SampleRate rate,
         int32_t time_offset_seconds,
         statusbar::audio::OutputStream& stream)
-        : time_info(statusbar::ltc::get_local_time_info())
+        : quiet(config.quiet)
+        , time_info(statusbar::ltc::get_local_time_info())
         , servo_gen(rate, config.frame_rate, config.rise_time_us)
         , state(&servo_gen, config.sample_rate, config.frame_rate, time_info.epoch_seconds, time_offset_seconds)
     {
@@ -338,7 +353,7 @@ struct ServoPlayback
         auto initial_tc =
             statusbar::ltc::Timecode::from_realtime(config.frame_rate, time_info.local_time, time_info.millis, time_offset_seconds);
         servo_gen.set_timecode(initial_tc, time_info.epoch_seconds);
-        std::println("Initial timecode: {} (from CLOCK_REALTIME)", initial_tc.to_string());
+        info(quiet, "Initial timecode: {} (from CLOCK_REALTIME)", initial_tc.to_string());
 
         // The audio callback may not allocate or call localtime_r: size the scratch
         // buffer for the longest period the device can deliver, and hand the
@@ -357,7 +372,7 @@ struct ServoPlayback
             std::println(stderr, "Error: Failed to start audio stream: {}", start_result.error().message());
             return false;
         }
-        std::println("Playing LTC audio from realtime clock... (press Ctrl+C to stop)");
+        info(quiet, "Playing LTC audio from realtime clock... (press Ctrl+C to stop)");
         return true;
     }
 
@@ -369,7 +384,7 @@ struct ServoPlayback
         }
         monitor(config, stream);
         stream.stop();
-        std::println("\nPlayback complete!");
+        info(quiet, "\nPlayback complete!");
         return 0;
     }
 
@@ -385,7 +400,8 @@ struct ServoPlayback
 
             auto elapsed = std::chrono::steady_clock::now() - start_monotonic;
             auto elapsed_sec = std::chrono::duration_cast<std::chrono::seconds>(elapsed).count();
-            std::println(
+            info(
+                quiet,
                 "  [{:3}s] TC: {}  Servo: {:.6f}  Samples: {}  Short periods: {}",
                 elapsed_sec,
                 servo_gen.current_timecode().to_string(),
@@ -401,6 +417,7 @@ struct ServoPlayback
         }
     }
 
+    bool quiet;
     statusbar::ltc::LocalTimeInfo time_info;
     statusbar::ltc::ServoGenerator servo_gen;
     statusbar::ltc::ServoPlaybackState state;
@@ -410,7 +427,8 @@ struct ServoPlayback
 int play_with_realtime_clock(
     Config const& config, statusbar::ltc::Generator::SampleRate rate, statusbar::audio::OutputStream& stream)
 {
-    std::println("Mode: Realtime clock with servo compensation");
+    info(config.quiet, "\nAudio device: {}", stream.device().name);
+    info(config.quiet, "Mode: Realtime clock with servo compensation");
     auto const time_offset_seconds = resolve_time_offset(config);
     if (!time_offset_seconds) {
         return 1;
@@ -418,6 +436,46 @@ int play_with_realtime_clock(
 
     ServoPlayback playback(config, rate, *time_offset_seconds, stream);
     return playback.run(config, stream);
+}
+
+// Start the stream on the fixed-timecode callback; false after a message on failure
+bool start_fixed_stream(statusbar::ltc::FixedPlaybackState& state, statusbar::audio::OutputStream& stream)
+{
+    auto start_result = stream.start([&state](statusbar::audio::AudioCallbackParamsFloat const& params) {
+        return statusbar::ltc::process_fixed_callback(state, params);
+    });
+    if (!start_result) {
+        std::println(stderr, "Error: Failed to start audio stream: {}", start_result.error().message());
+        return false;
+    }
+    return true;
+}
+
+// Report progress until playback finishes or the stream stops
+void monitor_fixed_playback(statusbar::ltc::FixedPlaybackState& state, statusbar::audio::OutputStream& stream, bool quiet)
+{
+    uint8_t const fps = statusbar::ltc::frames_per_second(state.generator->frame_rate());
+    while (!state.is_finished() && stream.is_running()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        size_t current_frames = state.frames_generated;
+        if (current_frames > 0 && current_frames % fps == 0) {
+            double progress = static_cast<double>(current_frames) * 100.0 / state.total_frames;
+            info(quiet, "  Progress: {:.1f}% (TC: {})", progress, state.current_tc.to_string());
+        }
+    }
+}
+
+// Start, report until the run is played, then stop
+int run_fixed_playback(statusbar::ltc::FixedPlaybackState& state, statusbar::audio::OutputStream& stream, bool quiet)
+{
+    if (!start_fixed_stream(state, stream)) {
+        return 1;
+    }
+    info(quiet, "Playing LTC audio... (press Ctrl+C to stop)");
+    monitor_fixed_playback(state, stream, quiet);
+    stream.stop();
+    info(quiet, "\nPlayback complete!");
+    return 0;
 }
 
 // Play LTC audio with fixed timecode
@@ -429,37 +487,10 @@ int play_with_fixed_timecode(
     size_t samples_per_frame,
     statusbar::audio::OutputStream& stream)
 {
-    // Setup state for audio callback
     statusbar::ltc::FixedPlaybackState state(&gen, tc, total_frames);
     state.frame_buffer.reserve(samples_per_frame);
-
-    // Start audio playback
-    auto start_result = stream.start([&state](statusbar::audio::AudioCallbackParamsFloat const& params) {
-        return statusbar::ltc::process_fixed_callback(state, params);
-    });
-    if (!start_result) {
-        std::println(stderr, "Error: Failed to start audio stream: {}", start_result.error().message());
-        return 1;
-    }
-
-    std::println("Playing LTC audio... (press Ctrl+C to stop)");
-
-    // Wait for playback to finish
-    uint8_t fps = statusbar::ltc::frames_per_second(gen.frame_rate());
-    while (!state.is_finished() && stream.is_running()) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-
-        // Progress indicator
-        size_t current_frames = state.frames_generated;
-        if (current_frames > 0 && current_frames % fps == 0) {
-            double progress = static_cast<double>(current_frames) * 100.0 / total_frames;
-            std::println("  Progress: {:.1f}% (TC: {})", progress, state.current_tc.to_string());
-        }
-    }
-
-    stream.stop();
-    std::println("\nPlayback complete!");
-    return 0;
+    info(config.quiet, "\nAudio device: {}", stream.device().name);
+    return run_fixed_playback(state, stream, config.quiet);
 }
 
 /// Validation result containing parsed/validated values
@@ -602,7 +633,6 @@ int play_audio(
     }
 
     auto& stream = *stream_result;
-    std::println("\nAudio device: {}", stream->device().name);
 
     if (config.use_realtime_clock) {
         return play_with_realtime_clock(config, validated.sample_rate, *stream);
