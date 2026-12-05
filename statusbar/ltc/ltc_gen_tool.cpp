@@ -194,10 +194,11 @@ void print_usage(char const* program_name, statusbar::args::ArgumentSpecs const&
     std::println("  {} --fps=25 --duration=10.0 --play", program_name);
     std::println("  {} --play --realtime-clock --fps=29.97df", program_name);
     std::println("  {} --play --realtime-clock --time-offset=09:00:00 --fps=30ndf", program_name);
-    std::println("  {} --play --device=\"MacBook Pro Speakers\" --fps=24", program_name);
-    std::println("  {} --config=my_settings.toml --output=override.wav", program_name);
+    std::println("  {} --play --device=\"USB Audio\" --fps=24", program_name);
+    std::println("  {} --config-load=my_settings.toml --output=override.wav", program_name);
     std::println("\nConfiguration File:");
-    std::println("  Settings can be stored in a TOML file and loaded with --config=FILE.");
+    std::println("  Settings can be stored in a TOML file and loaded with --config-load=FILE");
+    std::println("  (or its alias --config=FILE); --config-save=FILE writes the current ones.");
     std::println("  CLI arguments override config file values. Example config:");
     std::println("    timecode = \"00:00:00:00\"");
     std::println("    fps = \"30ndf\"");
