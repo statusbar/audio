@@ -321,176 +321,28 @@ int generate_to_file(Config const& config, statusbar::ltc::Generator& gen, statu
     return 0;
 }
 
-// Parse the optional HH:MM:SS time offset; nullopt (after a message) if it is malformed
-std::optional<int32_t> resolve_time_offset(Config const& config)
+// The real clocks and sleep_for, for the players
+statusbar::ltc::PlayerTiming system_timing()
 {
-    if (config.time_offset.empty()) {
-        return 0;
-    }
-    auto offset = statusbar::ltc::parse_time_offset(config.time_offset);
-    if (!offset) {
-        std::println(stderr, "Error: Invalid time offset format. Use HH:MM:SS (e.g., 09:00:00)");
-        return std::nullopt;
-    }
-    info(config.quiet, "Time offset: {} (maps to SMPTE 00:00:00:00)", config.time_offset);
-    return offset;
+    return statusbar::ltc::PlayerTiming{
+        .now = [] { return std::chrono::steady_clock::now(); },
+        .wait_for = [](statusbar::ltc::PlayerTiming::Duration wait) { std::this_thread::sleep_for(wait); },
+        .realtime = [] { return statusbar::ltc::get_realtime_timestamp(); },
+        .local_time = [] { return statusbar::ltc::get_local_time_info(); }};
 }
-
-// A servo generator and its playback state, started from the realtime clock
-struct ServoPlayback
-{
-    ServoPlayback(
-        Config const& config,
-        statusbar::ltc::Generator::SampleRate rate,
-        int32_t time_offset_seconds,
-        statusbar::audio::OutputStream& stream)
-        : quiet(config.quiet)
-        , time_info(statusbar::ltc::get_local_time_info())
-        , servo_gen(rate, config.frame_rate, config.rise_time_us)
-        , state(&servo_gen, config.sample_rate, config.frame_rate, time_info.epoch_seconds, time_offset_seconds)
-    {
-        // Initialize with current realtime (with offset if specified)
-        auto initial_tc =
-            statusbar::ltc::Timecode::from_realtime(config.frame_rate, time_info.local_time, time_info.millis, time_offset_seconds);
-        servo_gen.set_timecode(initial_tc, time_info.epoch_seconds);
-        info(quiet, "Initial timecode: {} (from CLOCK_REALTIME)", initial_tc.to_string());
-
-        // The audio callback may not allocate or call localtime_r: size the scratch
-        // buffer for the longest period the device can deliver, and hand the
-        // callback the UTC offset so it derives local time arithmetically.
-        state.prepare(std::max<size_t>(4096, 4 * static_cast<size_t>(stream.effective_period_frames())));
-        state.utc_offset_seconds.store(statusbar::ltc::utc_offset_seconds_at(time_info.epoch_seconds));
-    }
-
-    // Start the stream with the allocation-free callback; false after a message on failure
-    bool start(statusbar::audio::OutputStream& stream)
-    {
-        auto start_result = stream.start([this](statusbar::audio::AudioCallbackParamsFloat const& params) {
-            return statusbar::ltc::process_servo_callback(state, statusbar::ltc::get_realtime_timestamp(), params);
-        });
-        if (!start_result) {
-            std::println(stderr, "Error: Failed to start audio stream: {}", start_result.error().message());
-            return false;
-        }
-        info(quiet, "Playing LTC audio from realtime clock... (press Ctrl+C to stop)");
-        return true;
-    }
-
-    // Start, report once a second until the duration is up or the stream stops, then stop
-    int run(Config const& config, statusbar::audio::OutputStream& stream)
-    {
-        if (!start(stream)) {
-            return 1;
-        }
-        monitor(config, stream);
-        stream.stop();
-        info(quiet, "\nPlayback complete!");
-        return 0;
-    }
-
-    // Report once a second until the duration is up or the stream stops
-    void monitor(Config const& config, statusbar::audio::OutputStream& stream)
-    {
-        auto start_monotonic = std::chrono::steady_clock::now();
-        while (state.is_running() && stream.is_running()) {
-            std::this_thread::sleep_for(std::chrono::seconds(1));
-
-            // Keep the callback's UTC offset current across a daylight-saving change
-            state.utc_offset_seconds.store(statusbar::ltc::utc_offset_seconds_at(statusbar::ltc::get_realtime_timestamp()));
-
-            auto elapsed = std::chrono::steady_clock::now() - start_monotonic;
-            auto elapsed_sec = std::chrono::duration_cast<std::chrono::seconds>(elapsed).count();
-            info(
-                quiet,
-                "  [{:3}s] TC: {}  Servo: {:.6f}  Samples: {}  Short periods: {}",
-                elapsed_sec,
-                servo_gen.current_timecode().to_string(),
-                servo_gen.phase_adjustment(),
-                state.total_samples_generated,
-                state.short_periods);
-
-            // Check duration
-            if (elapsed_sec >= static_cast<int64_t>(config.duration_seconds)) {
-                state.set_running(false);
-                break;
-            }
-        }
-    }
-
-    bool quiet;
-    statusbar::ltc::LocalTimeInfo time_info;
-    statusbar::ltc::ServoGenerator servo_gen;
-    statusbar::ltc::ServoPlaybackState state;
-};
 
 // Play LTC audio with realtime clock and servo
 int play_with_realtime_clock(
     Config const& config, statusbar::ltc::Generator::SampleRate rate, statusbar::audio::OutputStream& stream)
 {
-    info(config.quiet, "\nAudio device: {}", stream.device().name);
-    info(config.quiet, "Mode: Realtime clock with servo compensation");
-    auto const time_offset_seconds = resolve_time_offset(config);
-    if (!time_offset_seconds) {
-        return 1;
-    }
-
-    ServoPlayback playback(config, rate, *time_offset_seconds, stream);
-    return playback.run(config, stream);
-}
-
-// Start the stream on the fixed-timecode callback; false after a message on failure
-bool start_fixed_stream(statusbar::ltc::FixedPlaybackState& state, statusbar::audio::OutputStream& stream)
-{
-    auto start_result = stream.start([&state](statusbar::audio::AudioCallbackParamsFloat const& params) {
-        return statusbar::ltc::process_fixed_callback(state, params);
-    });
-    if (!start_result) {
-        std::println(stderr, "Error: Failed to start audio stream: {}", start_result.error().message());
-        return false;
-    }
-    return true;
-}
-
-// Report progress until playback finishes or the stream stops
-void monitor_fixed_playback(statusbar::ltc::FixedPlaybackState& state, statusbar::audio::OutputStream& stream, bool quiet)
-{
-    uint8_t const fps = statusbar::ltc::frames_per_second(state.generator->frame_rate());
-    while (!state.is_finished() && stream.is_running()) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        size_t current_frames = state.frames_generated;
-        if (current_frames > 0 && current_frames % fps == 0) {
-            double progress = static_cast<double>(current_frames) * 100.0 / state.total_frames;
-            info(quiet, "  Progress: {:.1f}% (TC: {})", progress, state.current_tc.to_string());
-        }
-    }
-}
-
-// Start, report until the run is played, then stop
-int run_fixed_playback(statusbar::ltc::FixedPlaybackState& state, statusbar::audio::OutputStream& stream, bool quiet)
-{
-    if (!start_fixed_stream(state, stream)) {
-        return 1;
-    }
-    info(quiet, "Playing LTC audio... (press Ctrl+C to stop)");
-    monitor_fixed_playback(state, stream, quiet);
-    stream.stop();
-    info(quiet, "\nPlayback complete!");
-    return 0;
-}
-
-// Play LTC audio with fixed timecode
-int play_with_fixed_timecode(
-    Config const& config,
-    statusbar::ltc::Generator& gen,
-    statusbar::ltc::Timecode tc,
-    size_t total_frames,
-    size_t samples_per_frame,
-    statusbar::audio::OutputStream& stream)
-{
-    statusbar::ltc::FixedPlaybackState state(&gen, tc, total_frames);
-    state.frame_buffer.reserve(samples_per_frame);
-    info(config.quiet, "\nAudio device: {}", stream.device().name);
-    return run_fixed_playback(state, stream, config.quiet);
+    statusbar::ltc::ServoPlayerOptions const options{
+        .sample_rate = rate,
+        .frame_rate = config.frame_rate,
+        .rise_time_us = config.rise_time_us,
+        .duration_seconds = config.duration_seconds,
+        .time_offset = config.time_offset};
+    return statusbar::ltc::play_with_realtime_clock(
+        options, stream, system_timing(), statusbar::ltc::PlayerOutput{.quiet = config.quiet});
 }
 
 /// Validation result containing parsed/validated values
@@ -637,8 +489,13 @@ int play_audio(
     if (config.use_realtime_clock) {
         return play_with_realtime_clock(config, validated.sample_rate, *stream);
     } else {
-        return play_with_fixed_timecode(
-            config, gen, validated.timecode, gen_info.total_frames, gen_info.samples_per_frame, *stream);
+        return statusbar::ltc::play_with_fixed_timecode(
+            gen,
+            validated.timecode,
+            gen_info.total_frames,
+            *stream,
+            system_timing(),
+            statusbar::ltc::PlayerOutput{.quiet = config.quiet});
     }
 }
 

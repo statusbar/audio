@@ -10,6 +10,7 @@
 #include "statusbar/ltc/ltc_frame.hpp"
 #include "statusbar/ltc/ltc_generator.hpp"
 #include "statusbar/ltc/ltc_playback.hpp"
+#include "statusbar/ltc/ltc_player.hpp"
 #include "statusbar/ltc/ltc_servo.hpp"
 #include "statusbar/ltc/ltc_timecode.hpp"
 
