@@ -72,5 +72,8 @@ if(NOT STATUSBAR_AGGREGATE_BUILD)
   include(CPack)
 endif()
 
+# Auto-discovering fuzz-smoke / fuzz-all targets (no-op unless ENABLE_FUZZING).
+statusbar_register_fuzz_targets()
+
 # clang-tidy aggregate target (no-op unless clang-tidy is on PATH).
 statusbar_register_clang_tidy_target()
