@@ -130,16 +130,28 @@ struct ServoPlaybackState : public ServoPlaybackStateBase
     /// @param max_period_frames Longest period in frames
     auto prepare(size_t max_period_frames) -> void { sample_buffer.reserve(max_period_frames); }
 
-    ServoGenerator* servo;                       ///< Pointer to servo generator (must outlive this state)
-    std::vector<float> sample_buffer;            ///< Scratch buffer for samples, sized by prepare()
-    uint64_t total_samples_generated{0};         ///< Total samples generated so far
-    double start_epoch;                          ///< Timestamp when playback started (seconds since epoch)
-    double last_update_epoch{0.0};               ///< Last servo update timestamp (seconds since epoch)
-    uint32_t sample_rate;                        ///< Audio sample rate in Hz
-    FrameRate frame_rate;                        ///< SMPTE frame rate
-    int32_t time_offset_seconds{0};              ///< Time-of-day offset in seconds (0 = no offset)
-    std::atomic<int32_t> utc_offset_seconds{0};  ///< Local time's UTC offset; the control thread refreshes it
-    uint32_t short_periods{0};                   ///< Periods longer than the prepared buffer (audio thread's count)
+    ServoGenerator* servo;                             ///< Pointer to servo generator (must outlive this state)
+    std::vector<float> sample_buffer;                  ///< Scratch buffer for samples, sized by prepare()
+    std::atomic<uint64_t> total_samples_generated{0};  ///< Total samples generated so far
+    double start_epoch;                                ///< Timestamp when playback started (seconds since epoch)
+    double last_update_epoch{0.0};                     ///< Last servo update timestamp (seconds since epoch)
+    uint32_t sample_rate;                              ///< Audio sample rate in Hz
+    FrameRate frame_rate;                              ///< SMPTE frame rate
+    int32_t time_offset_seconds{0};                    ///< Time-of-day offset in seconds (0 = no offset)
+    std::atomic<int32_t> utc_offset_seconds{0};        ///< Local time's UTC offset; the control thread refreshes it
+    std::atomic<uint32_t> short_periods{0};            ///< Periods longer than the prepared buffer (audio thread's count)
+
+    // What the control thread may read while the audio thread plays: the audio
+    // callback publishes these after each period. The servo generator itself
+    // belongs to the audio thread once the stream runs.
+    std::atomic<uint32_t> published_frame_count{0};  ///< The servo's timecode, as Timecode::to_frame_count()
+    std::atomic<double> published_phase{1.0};        ///< The servo's phase_adjustment()
+
+    /// The servo's timecode as the audio thread last published it.
+    [[nodiscard]] auto published_timecode() const noexcept -> Timecode
+    {
+        return Timecode::from_frame_count(published_frame_count.load(std::memory_order_relaxed), frame_rate);
+    }
     // running flag moved to ServoPlaybackStateBase
 };
 
@@ -180,14 +192,23 @@ struct FixedPlaybackState : public FixedPlaybackStateBase
         : generator(gen)
         , current_tc(tc)
         , total_frames(total)
+        , published_frame_count(tc.to_frame_count())
     {}
 
-    Generator* generator;             ///< Pointer to LTC generator (must outlive this state)
-    Timecode current_tc;              ///< Current timecode being generated
-    std::vector<float> frame_buffer;  ///< Buffer for current frame samples
-    size_t frame_position{0};         ///< Current position within frame buffer
-    size_t frames_generated{0};       ///< Number of SMPTE frames generated
-    size_t total_frames;              ///< Total SMPTE frames to generate
+    Generator* generator;                         ///< Pointer to LTC generator (must outlive this state)
+    Timecode current_tc;                          ///< Next timecode to generate; the audio thread's while it plays
+    std::vector<float> frame_buffer;              ///< Buffer for current frame samples
+    size_t frame_position{0};                     ///< Current position within frame buffer
+    std::atomic<size_t> frames_generated{0};      ///< Number of SMPTE frames generated; any thread may read it
+    size_t total_frames;                          ///< Total SMPTE frames to generate
+    std::atomic<uint32_t> published_frame_count;  ///< current_tc as Timecode::to_frame_count(), for other threads
+
+    /// current_tc as the audio thread last published it, for a thread that
+    /// reports progress while the audio thread plays.
+    [[nodiscard]] auto published_timecode() const noexcept -> Timecode
+    {
+        return Timecode::from_frame_count(published_frame_count.load(std::memory_order_relaxed), generator->frame_rate());
+    }
     // finished flag moved to FixedPlaybackStateBase
 };
 

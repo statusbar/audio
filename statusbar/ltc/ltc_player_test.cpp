@@ -248,8 +248,8 @@ TEST(ltc_player, servo_stops_after_the_duration)
     EXPECT_FALSE(stream.is_running());
     EXPECT_FALSE(player.state().is_running());
     EXPECT_EQ(stream.total_frames(), 3U * 48000U);
-    EXPECT_EQ(player.state().total_samples_generated, stream.total_frames());
-    EXPECT_EQ(player.state().short_periods, 0U);
+    EXPECT_EQ(player.state().total_samples_generated.load(), stream.total_frames());
+    EXPECT_EQ(player.state().short_periods.load(), 0U);
     EXPECT_TRUE(player.state().sample_buffer.capacity() >= 480);
     EXPECT_TRUE(lines.error.empty());
     // Initial timecode, playing, one line a second, complete
@@ -344,7 +344,7 @@ TEST(ltc_player, servo_stops_when_the_stream_stops)
     EXPECT_EQ(result, 0);
     EXPECT_EQ(time.waits, 2U);
     EXPECT_EQ(stream.total_frames(), 150U * 480U);
-    EXPECT_EQ(player.state().total_samples_generated, stream.total_frames());
+    EXPECT_EQ(player.state().total_samples_generated.load(), stream.total_frames());
 }
 
 TEST_MAIN(statusbar_ltc, ltc_player_test)

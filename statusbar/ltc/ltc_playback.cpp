@@ -152,8 +152,15 @@ auto render_servo_samples(ServoPlaybackState& state, std::span<float> output) ->
     std::copy_n(state.sample_buffer.begin(), usable, output.begin());
     std::fill(output.begin() + static_cast<std::ptrdiff_t>(usable), output.end(), 0.0F);
     if (usable < output.size()) {
-        ++state.short_periods;
+        state.short_periods.fetch_add(1, std::memory_order_relaxed);
     }
+}
+
+/// Publish what the control thread reports while the audio thread plays.
+auto publish_servo(ServoPlaybackState& state) noexcept -> void
+{
+    state.published_frame_count.store(state.servo->current_timecode().to_frame_count(), std::memory_order_relaxed);
+    state.published_phase.store(state.servo->phase_adjustment(), std::memory_order_relaxed);
 }
 
 /// Once a second: steer the servo by actual versus sample-count time, and
@@ -161,8 +168,9 @@ auto render_servo_samples(ServoPlaybackState& state, std::span<float> output) ->
 auto update_servo_from_clock(ServoPlaybackState& state, std::tm const& local_time, int32_t millis, double current_epoch) -> void
 {
     // Get expected time based on sample count
-    double const expected_time =
-        state.start_epoch + (static_cast<double>(state.total_samples_generated) / static_cast<double>(state.sample_rate));
+    double const expected_time = state.start_epoch +
+        (static_cast<double>(state.total_samples_generated.load(std::memory_order_relaxed)) /
+         static_cast<double>(state.sample_rate));
 
     // Update servo with actual vs expected timing
     state.servo->update_timing(current_epoch, expected_time);
@@ -194,12 +202,13 @@ auto process_servo_callback(
     }
 
     render_servo_samples(state, params.output_buffers[0].sample);
-    state.total_samples_generated += params.output_buffers[0].sample.size();
+    state.total_samples_generated.fetch_add(params.output_buffers[0].sample.size(), std::memory_order_relaxed);
 
     // Check if 1 second has elapsed since last update
     if (current_epoch - state.last_update_epoch >= 1.0) {
         update_servo_from_clock(state, local_time, millis, current_epoch);
     }
+    publish_servo(state);
 
     return success();
 }
@@ -211,6 +220,21 @@ auto process_servo_callback(ServoPlaybackState& state, double current_epoch, aud
     return process_servo_callback(state, local.local_time, local.millis, current_epoch, params);
 }
 
+namespace {
+
+/// Generate the next frame into state.frame_buffer and publish the new count.
+auto next_fixed_frame(FixedPlaybackState& state) -> void
+{
+    state.frame_buffer.clear();
+    state.generator->generate_frame(state.current_tc, state.frame_buffer);
+    state.current_tc.increment_frame();
+    state.frames_generated.fetch_add(1, std::memory_order_relaxed);
+    state.published_frame_count.store(state.current_tc.to_frame_count(), std::memory_order_relaxed);
+    state.frame_position = 0;
+}
+
+}  // namespace
+
 auto process_fixed_callback(FixedPlaybackState& state, audio::AudioCallbackParamsFloat const& params) -> Status
 {
     auto const& output = params.output_buffers[0].sample;
@@ -219,7 +243,7 @@ auto process_fixed_callback(FixedPlaybackState& state, audio::AudioCallbackParam
     for (size_t i = 0; i < frames; ++i) {
         // Generate new frame if needed
         if (state.frame_position == 0 || state.frame_buffer.empty()) {
-            if (state.frames_generated >= state.total_frames) {
+            if (state.frames_generated.load(std::memory_order_relaxed) >= state.total_frames) {
                 // Duration reached - fill rest with silence and signal completion
                 state.set_finished(true);
                 for (auto j = i; j < frames; ++j) {
@@ -228,11 +252,7 @@ auto process_fixed_callback(FixedPlaybackState& state, audio::AudioCallbackParam
                 return failure(audio::AudioError::StreamNotRunning);
             }
 
-            state.frame_buffer.clear();
-            state.generator->generate_frame(state.current_tc, state.frame_buffer);
-            state.current_tc.increment_frame();
-            state.frames_generated++;
-            state.frame_position = 0;
+            next_fixed_frame(state);
         }
 
         // Copy sample from frame buffer

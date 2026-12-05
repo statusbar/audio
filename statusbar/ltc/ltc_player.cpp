@@ -54,10 +54,10 @@ auto monitor_fixed_playback(
     uint8_t const fps = frames_per_second(state.generator->frame_rate());
     while (!state.is_finished() && stream.is_running()) {
         timing.wait_for(std::chrono::milliseconds(100));
-        size_t current_frames = state.frames_generated;
+        size_t const current_frames = state.frames_generated.load(std::memory_order_relaxed);
         if (current_frames > 0 && current_frames % fps == 0) {
             double progress = static_cast<double>(current_frames) * 100.0 / static_cast<double>(state.total_frames);
-            out.say("  Progress: {:.1f}% (TC: {})", progress, state.current_tc.to_string());
+            out.say("  Progress: {:.1f}% (TC: {})", progress, state.published_timecode().to_string());
         }
     }
 }
@@ -186,10 +186,10 @@ auto ServoPlayer::report(int64_t elapsed_sec) const -> void
     out_.say(
         "  [{:3}s] TC: {}  Servo: {:.6f}  Samples: {}  Short periods: {}",
         elapsed_sec,
-        servo_gen_.current_timecode().to_string(),
-        servo_gen_.phase_adjustment(),
-        state_.total_samples_generated,
-        state_.short_periods);
+        state_.published_timecode().to_string(),
+        state_.published_phase.load(std::memory_order_relaxed),
+        state_.total_samples_generated.load(std::memory_order_relaxed),
+        state_.short_periods.load(std::memory_order_relaxed));
 }
 
 auto play_with_realtime_clock(

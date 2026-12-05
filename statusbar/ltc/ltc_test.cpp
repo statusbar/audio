@@ -1224,7 +1224,7 @@ TEST(playback, fixed_callback_basic)
     auto result = process_fixed_callback(state, params);
     EXPECT_TRUE(result.has_value());
     EXPECT_FALSE(state.is_finished());
-    EXPECT_TRUE(state.frames_generated > 0);
+    EXPECT_TRUE(state.frames_generated.load() > 0);
 }
 
 TEST(playback, fixed_callback_completion)
@@ -1252,7 +1252,7 @@ TEST(playback, fixed_callback_completion)
     }
 
     EXPECT_TRUE(state.is_finished());
-    EXPECT_EQ(state.frames_generated, 1);
+    EXPECT_EQ(state.frames_generated.load(), 1);
 }
 
 TEST(playback, fixed_callback_timecode_advancement)
@@ -1275,8 +1275,57 @@ TEST(playback, fixed_callback_timecode_advancement)
     (void)process_fixed_callback(state, params);
 
     // Timecode should have advanced
-    EXPECT_TRUE(state.frames_generated > 0);
+    EXPECT_TRUE(state.frames_generated.load() > 0);
     EXPECT_TRUE(state.current_tc.frames > 0 || state.current_tc.seconds > 0);
+}
+
+TEST(playback, fixed_callback_publishes_the_timecode)
+{
+    // The control thread reads the timecode the audio thread publishes, never
+    // current_tc itself; they must agree after every period, across the
+    // dropped frame numbers of a 29.97 drop-frame minute.
+    Generator gen(Generator::SampleRate::Rate_48000, FrameRate::Rate_29_97_DF);
+    Timecode const start_tc{.hours = 0, .minutes = 0, .seconds = 59, .frames = 27, .rate = FrameRate::Rate_29_97_DF};
+
+    FixedPlaybackState state(&gen, start_tc, 10);
+    state.frame_buffer.reserve(gen.samples_per_frame());
+    EXPECT_EQ(state.published_timecode(), start_tc);
+
+    std::vector<float> output_data(gen.samples_per_frame(), 0.0f);
+    statusbar::audio::OutputAudioBufferFloat output_buf{std::span<float>(output_data)};
+    std::array<statusbar::audio::OutputAudioBufferFloat, 1> output_bufs{output_buf};
+    statusbar::audio::AudioCallbackParamsFloat params{
+        .input_buffers = {}, .output_buffers = std::span(output_bufs), .stream_time = 0.0};
+
+    for (int period = 0; period < 5; ++period) {
+        (void)process_fixed_callback(state, params);
+        EXPECT_EQ(state.published_timecode(), state.current_tc);
+    }
+    EXPECT_EQ(state.published_timecode().minutes, 1);
+}
+
+TEST(playback, servo_callback_publishes_timecode_and_phase)
+{
+    ServoGenerator servo(Generator::SampleRate::Rate_48000, FrameRate::Rate_25);
+    Timecode const start_tc{.hours = 10, .minutes = 0, .seconds = 0, .frames = 0, .rate = FrameRate::Rate_25};
+    servo.set_timecode(start_tc);
+
+    // A fixed synthetic epoch: the clock read stays out of the test.
+    double const epoch = 1'800'000'000.0;
+    ServoPlaybackState state(&servo, 48000, FrameRate::Rate_25, epoch);
+    state.prepare(4096);
+
+    std::vector<float> output_data(1920, 0.0f);  // one 25 fps frame at 48 kHz
+    statusbar::audio::OutputAudioBufferFloat output_buf{std::span<float>(output_data)};
+    std::array<statusbar::audio::OutputAudioBufferFloat, 1> output_bufs{output_buf};
+    statusbar::audio::AudioCallbackParamsFloat params{
+        .input_buffers = {}, .output_buffers = std::span(output_bufs), .stream_time = 0.0};
+
+    for (int period = 0; period < 3; ++period) {
+        (void)process_servo_callback(state, epoch, params);
+        EXPECT_EQ(state.published_timecode(), servo.current_timecode());
+        EXPECT_EQ(state.published_phase.load(), servo.phase_adjustment());
+    }
 }
 
 TEST(playback, fixed_callback_output_in_range)
@@ -1322,7 +1371,7 @@ TEST(playback, servo_callback_basic)
 
     auto result = process_servo_callback(state, time_info.local_time, time_info.millis, time_info.epoch_seconds, params);
     EXPECT_TRUE(result.has_value());
-    EXPECT_EQ(state.total_samples_generated, 256);
+    EXPECT_EQ(state.total_samples_generated.load(), 256);
 }
 
 TEST(playback, local_time_from_epoch_matches_localtime)
@@ -1371,8 +1420,8 @@ TEST(playback, servo_callback_never_grows_its_buffer)
     EXPECT_TRUE(process_servo_callback(state, ti.epoch_seconds + 0.02, params).has_value());
     EXPECT_EQ(state.sample_buffer.capacity(), capacity);
     EXPECT_TRUE(state.sample_buffer.data() == storage);
-    EXPECT_EQ(state.short_periods, 0);
-    EXPECT_EQ(state.total_samples_generated, 2048);
+    EXPECT_EQ(state.short_periods.load(), 0);
+    EXPECT_EQ(state.total_samples_generated.load(), 2048);
 
     // A period longer than the preparation: silence past the buffer, counted,
     // still no growth.
@@ -1384,7 +1433,7 @@ TEST(playback, servo_callback_never_grows_its_buffer)
     EXPECT_TRUE(process_servo_callback(state, ti.epoch_seconds + 0.04, long_params).has_value());
     EXPECT_EQ(state.sample_buffer.capacity(), capacity);
     EXPECT_TRUE(state.sample_buffer.data() == storage);
-    EXPECT_EQ(state.short_periods, 1);
+    EXPECT_EQ(state.short_periods.load(), 1);
     for (size_t i = 1024; i < long_data.size(); ++i) {
         EXPECT_EQ(long_data[i], 0.0f);
     }
