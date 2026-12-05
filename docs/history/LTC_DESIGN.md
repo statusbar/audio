@@ -1,3 +1,5 @@
+> History: the May 2026 LTC design plan, last touched in July 2026. Kept for the record; parts are out of date: its frame sizes assume 30 fps, and at 29.97 a frame is not a whole number of samples. The current reference is [LTC_MODULE.md](../LTC_MODULE.md).
+
 <!-- Copyright 2026 Jeff Koftinoff <jeff.koftinoff@statusbar.com> -->
 
 
