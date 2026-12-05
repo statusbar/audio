@@ -162,8 +162,10 @@ and land in their module's build directory, e.g.
 ./build/statusbar/osc/osc_deserializer_fuzzer -max_total_time=60 -max_len=4096
 ```
 
-The aggregate `fuzz-smoke` / `fuzz-all` targets are registered by the
-umbrella build, not by a standalone build of this package.
+Or run them all: `cmake --build build --target fuzz-smoke` runs each fuzzer
+once, and `--target fuzz-all` runs a short campaign of each, with its corpus
+under `build/fuzz/`. In an umbrella checkout, `../container-fuzz.sh audio`
+runs the campaigns in the Debian build container.
 
 ## Installing
 
