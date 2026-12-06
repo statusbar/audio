@@ -33,6 +33,9 @@ The module is split into five small headers along the obvious seams:
 - `ltc_playback` — audio-callback adapters that drive either
   `ServoGenerator` (wall-clock-locked) or `Generator` (fixed-duration)
   from an `audio::AudioCallbackParamsFloat` callback.
+- `ltc_player` — the two whole playback runs `statusbar-ltc-gen --play`
+  makes, on any `audio::OutputStream`: start the stream, report progress
+  until done, stop.
 
 All seven SMPTE rates are supported via the `FrameRate` enum: 23.976,
 24, 25, 29.97 DF, 29.97 NDF, 30 DF, and 30 NDF. Drop-frame variants
@@ -145,6 +148,37 @@ int main()
 }
 ```
 
+## Playback runs (`ltc_player`)
+
+`play_with_fixed_timecode(gen, start, total_frames, stream, timing, out)`
+plays `total_frames` frames from `start` and returns when they have
+played or the stream stops: 0, or 1 if the stream would not start.
+`play_with_realtime_clock(options, stream, timing, out)` plays timecode
+taken from local time (`ServoPlayerOptions::time_offset` maps a time of
+day to 00:00:00:00), servo-locked to the wall clock, for
+`options.duration_seconds`; `ServoPlayer` is the same run as an object,
+whose `state()` and `generator()` a test can inspect afterwards.
+
+They read no clock and never sleep on their own. `PlayerTiming` hands them
+`now` (monotonic time), `wait_for` (the pause between progress reports),
+`realtime` (epoch seconds, to refresh the UTC offset) and `local_time`
+(for the servo's first timecode); `statusbar-ltc-gen` fills these with
+`steady_clock`, `sleep_for`, `get_realtime_timestamp` and
+`get_local_time_info`, and a test fills them with synthetic time.
+`PlayerOutput` takes the lines: `info` for progress (dropped when `quiet`)
+and `error` for errors (never dropped), stdout and stderr by default.
+
+The progress loop runs on the control thread while the audio thread plays,
+so it reads only what the audio thread publishes: the frame and sample
+counts (atomics), and the timecode and servo phase through
+`published_timecode()` and `published_phase`. `current_tc` and the servo
+generator are the audio thread's own while the stream runs.
+
+The tests drive these runs on `audio::MockOutputStream` with
+`manual_steps` set, which runs the stream's periods on the caller's thread
+when it calls `step(n)`: no audio device, no thread, no sleeping. A
+functional test plays the fixed runs on the mock's own thread.
+
 ## Headers
 
 - `statusbar/ltc/ltc.hpp` — module header; consumers `#include` this. Also exposes a `version` constant.
@@ -152,6 +186,7 @@ int main()
 - `statusbar/ltc/ltc_frame.hpp` — `LTCFrame`, the 80-bit packed encoding of a `Timecode`.
 - `statusbar/ltc/ltc_generator.hpp` — `Generator` (one frame → audio samples) and its `SampleRate` enum.
 - `statusbar/ltc/ltc_servo.hpp` — `ServoGenerator` (continuous samples with drift compensation) and the `interpolate_sample` helper.
+- `statusbar/ltc/ltc_player.hpp` — `play_with_fixed_timecode`, `ServoPlayer` / `ServoPlayerOptions` / `play_with_realtime_clock`, `PlayerTiming` and `PlayerOutput`.
 - `statusbar/ltc/ltc_playback.hpp` — `ServoPlaybackState` / `FixedPlaybackState`, their atomic base classes, `process_servo_callback` / `process_fixed_callback`, and wall-clock helpers (`parse_time_offset`, `get_local_time_info`, `get_realtime_timestamp`, `utc_offset_seconds_at`, `local_time_from_epoch`, `LocalTimeInfo`).
 
 ## Dependencies
