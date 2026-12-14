@@ -6,18 +6,18 @@
 
 #include "statusbar/audio/audio_presentation_queue.hpp"
 
-#include "statusbar/audio/audio.hpp"
-
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 
 namespace statusbar::audio {
 
-AudioPresentationQueueBase::AudioPresentationQueueBase(size_t channels, size_t capacity) noexcept
+AudioPresentationQueueBase::AudioPresentationQueueBase(
+    size_t channels, size_t capacity, std::pmr::memory_resource* resource) noexcept
     : capacity_(capacity)
     , channels_(channels)
     , center_time_(0)
+    , slot_resource_(resource != nullptr ? resource : std::pmr::get_default_resource())
 {}
 
 void AudioPresentationQueueBase::init_base(size_t channels, size_t capacity) noexcept
@@ -92,10 +92,10 @@ auto AudioPresentationQueueBase::is_time_in_range(int64_t time) const noexcept -
 
 void AudioPresentationQueueBase::init_slot_states(size_t capacity)
 {
-    // make_unique<T[]>(n) value-initialises each element (C++20). For
-    // std::atomic<uint8_t> that means zero, which is SlotState::Empty.
-    slot_states_ = std::make_unique<std::atomic<uint8_t>[]>(capacity);
-    slot_times_ = std::make_unique<std::atomic<int64_t>[]>(capacity);
+    // Value-initialised (C++20): for std::atomic<uint8_t> that means zero,
+    // which is SlotState::Empty.
+    slot_states_ = make_resource_array<std::atomic<uint8_t>>(capacity, slot_resource_);
+    slot_times_ = make_resource_array<std::atomic<int64_t>>(capacity, slot_resource_);
     for (size_t i = 0; i < capacity; ++i) {
         slot_times_[i].store(never_written_time, std::memory_order_relaxed);
     }

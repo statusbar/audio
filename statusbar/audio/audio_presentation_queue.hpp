@@ -23,6 +23,33 @@ namespace statusbar::audio {
 
 using statusbar::dsp::zero;  // Bring zero() into scope for ADL with scalars and SIMD types
 
+/// Gives back an array a memory resource gave: its elements destroyed, its room returned.
+template <typename T>
+struct ResourceArrayDelete
+{
+    std::pmr::memory_resource* resource{nullptr};
+    size_t count{0};
+
+    void operator()(T* const array) const noexcept
+    {
+        std::destroy_n(array, count);
+        resource->deallocate(array, count * sizeof(T), alignof(T));
+    }
+};
+
+/// An array of @p T taken from a memory resource and given back to it.
+template <typename T>
+using ResourceArray = std::unique_ptr<T[], ResourceArrayDelete<T>>;
+
+/// @p count value-initialised @p T, from @p resource.
+template <typename T>
+[[nodiscard]] auto make_resource_array(size_t const count, std::pmr::memory_resource* const resource) -> ResourceArray<T>
+{
+    auto* const array = static_cast<T*>(resource->allocate(count * sizeof(T), alignof(T)));
+    std::uninitialized_value_construct_n(array, count);
+    return ResourceArray<T>{array, ResourceArrayDelete<T>{.resource = resource, .count = count}};
+}
+
 /// Non-template base class for AudioPresentationQueue
 /// Holds atomic state and provides thread-safe time accessors
 /// Implementation in audio_presentation_queue.cpp to avoid module inlining issues
@@ -32,7 +59,9 @@ class AudioPresentationQueueBase
     AudioPresentationQueueBase() = default;
     /// @param channels Number of audio channels
     /// @param capacity Number of frames capacity
-    AudioPresentationQueueBase(size_t channels, size_t capacity) noexcept;
+    /// @param resource Where the slot states and times are taken from;
+    ///        nullptr is std::pmr::get_default_resource().
+    AudioPresentationQueueBase(size_t channels, size_t capacity, std::pmr::memory_resource* resource = nullptr) noexcept;
 
     ~AudioPresentationQueueBase() = default;
 
@@ -113,7 +142,8 @@ class AudioPresentationQueueBase
     void release_after_read(size_t idx) noexcept;
     /// Release after peek (non-consuming): Busy -> Full (release).
     void release_after_peek(size_t idx) noexcept;
-    /// Allocate (or reallocate) the slot-state array, all Empty.
+    /// Allocate (or reallocate) the slot-state array, all Empty, from the
+    /// resource the queue was made with.
     void init_slot_states(size_t capacity);
     /// Reset every slot to Empty without reallocating. Caller must guarantee
     /// no concurrent producer/consumer access.
@@ -137,8 +167,9 @@ class AudioPresentationQueueBase
 
   private:
     std::atomic<int64_t> center_time_{0};
-    std::unique_ptr<std::atomic<uint8_t>[]> slot_states_{};
-    std::unique_ptr<std::atomic<int64_t>[]> slot_times_{};
+    std::pmr::memory_resource* slot_resource_{std::pmr::get_default_resource()};
+    ResourceArray<std::atomic<uint8_t>> slot_states_{};
+    ResourceArray<std::atomic<int64_t>> slot_times_{};
 };
 
 /// Lock-free SPSC audio queue with presentation-time indexed random access.
@@ -196,9 +227,10 @@ class AudioPresentationQueue : public AudioPresentationQueueBase
     /// @param channels Number of audio channels (non-interleaved)
     /// @param capacity Number of frames capacity (how far into future samples can be stored)
     /// @param memory_resource Memory resource for the per-channel sample
-    ///        buffers. nullptr is treated as std::pmr::get_default_resource().
+    ///        buffers and the slot states. nullptr is treated as
+    ///        std::pmr::get_default_resource().
     AudioPresentationQueue(size_t channels, size_t capacity, std::pmr::memory_resource* memory_resource = nullptr)
-        : AudioPresentationQueueBase(channels, capacity)
+        : AudioPresentationQueueBase(channels, capacity, memory_resource)
         , channel_data_{memory_resource != nullptr ? memory_resource : std::pmr::get_default_resource()}
         , mem_resource_{channel_data_.get_allocator().resource()}
     {

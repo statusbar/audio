@@ -9,6 +9,10 @@
 #include "statusbar/test/test.hpp"
 
 #include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <memory_resource>
 #include <span>
 #include <vector>
 
@@ -23,6 +27,44 @@ TEST(presentation_queue_construct, direct_construction)
     EXPECT_EQ(queue.channels(), 2);
     EXPECT_EQ(queue.capacity(), 1024);
     EXPECT_EQ(queue.center_time(), 0);
+}
+
+// Everything the queue holds comes from the resource it is given, its slot states and times
+// included, so a device that gives a resource over a fixed region keeps the queue there; and all of
+// it goes back when the queue goes.
+TEST(presentation_queue_construct, all_of_its_room_comes_from_its_resource)
+{
+    class Counting final : public std::pmr::memory_resource
+    {
+      public:
+        size_t held{0};
+
+      private:
+        auto do_allocate(size_t const bytes, size_t const alignment) -> void* override
+        {
+            held += bytes;
+            return std::pmr::get_default_resource()->allocate(bytes, alignment);
+        }
+        void do_deallocate(void* const p, size_t const bytes, size_t const alignment) override
+        {
+            held -= bytes;
+            std::pmr::get_default_resource()->deallocate(p, bytes, alignment);
+        }
+        [[nodiscard]] auto do_is_equal(std::pmr::memory_resource const& other) const noexcept -> bool override
+        {
+            return this == &other;
+        }
+    };
+    Counting resource;
+    {
+        AudioPresentationQueue<float> queue(2, 256, &resource);
+        size_t const samples = 2 * 256 * sizeof(float);
+        size_t const slots = 256 * (sizeof(std::atomic<uint8_t>) + sizeof(std::atomic<int64_t>));
+        EXPECT_TRUE(resource.held >= samples + slots);
+        EXPECT_TRUE(queue.write_sample(3, 1, 0.5F));
+        EXPECT_EQ(queue.read_sample(3, 1), 0.5F);
+    }
+    EXPECT_EQ(resource.held, size_t{0});
 }
 
 TEST(presentation_queue_construct, default_then_init)
