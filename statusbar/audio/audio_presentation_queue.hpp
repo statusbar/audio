@@ -12,7 +12,6 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <memory>
 #include <memory_resource>
 #include <optional>
@@ -50,6 +49,49 @@ template <typename T>
     return ResourceArray<T>{array, ResourceArrayDelete<T>{.resource = resource, .count = count}};
 }
 
+/// Where presentation time @p t sits in a ring of @p capacity slots: t mod capacity, never negative.
+/// Worked out once for the ring, so that no frame divides: a capacity that is a power of two takes
+/// the time's low bits (in two's complement they are the non-negative remainder of every int64_t),
+/// any other capacity divides. A ring of no slots puts every time at 0.
+class RingIndex
+{
+  public:
+    RingIndex() = default;
+    explicit RingIndex(size_t capacity) noexcept;
+
+    [[nodiscard]] auto operator()(int64_t const time) const noexcept -> size_t
+    {
+        if (masked_) {
+            return static_cast<size_t>(static_cast<uint64_t>(time) & mask_);
+        }
+        int64_t const mod = time % capacity_;
+        return static_cast<size_t>(mod < 0 ? mod + capacity_ : mod);
+    }
+
+  private:
+    int64_t capacity_{1};
+    uint64_t mask_{0};
+    bool masked_{true};
+};
+
+/// A presentation time as its low 32 bits: one word, which a 32-bit processor loads and stores
+/// atomically without a lock. Every time the queue compares lies within about one window of its
+/// center (a write is refused outside it, a read moves the center across the slots it drains, and
+/// set_center_time() empties every slot), so for a window under 2^31 frames the difference of two
+/// stamps tells which time is earlier, and equal stamps are equal times.
+using TimeStamp32 = uint32_t;
+
+[[nodiscard]] constexpr auto stamp_of(int64_t const time) noexcept -> TimeStamp32
+{
+    return static_cast<TimeStamp32>(static_cast<uint64_t>(time));
+}
+
+/// Whether the time stamped @p a is earlier than the time stamped @p b.
+[[nodiscard]] constexpr auto stamp_is_before(TimeStamp32 const a, TimeStamp32 const b) noexcept -> bool
+{
+    return static_cast<int32_t>(a - b) < 0;
+}
+
 /// Non-template base class for AudioPresentationQueue
 /// Holds atomic state and provides thread-safe time accessors
 /// Implementation in audio_presentation_queue.cpp to avoid module inlining issues
@@ -75,6 +117,9 @@ class AudioPresentationQueueBase
     /// @param channels Number of audio channels
     /// @param capacity Number of frames capacity
     void init_base(size_t channels, size_t capacity) noexcept;
+
+    /// The octets each frame of the window takes beside its samples: its slot's state and time.
+    static constexpr size_t SLOT_OCTETS = sizeof(std::atomic<uint8_t>) + sizeof(std::atomic<TimeStamp32>);
 
     // Configuration accessors
     [[nodiscard]] auto capacity() const noexcept { return capacity_; }
@@ -123,7 +168,14 @@ class AudioPresentationQueueBase
 
     /// Convert presentation time to buffer index
     /// @param time Presentation time to convert
-    [[nodiscard]] auto time_to_index(int64_t time) const noexcept -> size_t;
+    [[nodiscard]] auto time_to_index(int64_t const time) const noexcept -> size_t { return ring_index_(time); }
+
+    /// Whether the consumer's center has moved past @p time: one 32-bit load, for a producer that
+    /// checks each frame it writes.
+    [[nodiscard]] auto center_has_passed(int64_t const time) const noexcept -> bool
+    {
+        return stamp_is_before(stamp_of(time), center_stamp_.load(std::memory_order_acquire));
+    }
 
     /// Check if time is in valid range (uses atomic load)
     /// @param time Presentation time to check
@@ -151,25 +203,26 @@ class AudioPresentationQueueBase
     /// Relaxed load of a single slot's state. For peek/read_sample diagnostics.
     [[nodiscard]] auto load_slot_state_relaxed(size_t idx) const noexcept -> SlotState;
 
-    /// The presentation time of the sample a slot holds (never_written_time
-    /// when none). Written by the Busy owner before release_after_write and
-    /// read by the owner after a successful acquire; the slot state's
-    /// release/acquire carries it across threads.
-    [[nodiscard]] auto slot_time(size_t idx) const noexcept -> int64_t;
+    /// Whether a slot holds the sample for @p time: its presentation time, as a
+    /// TimeStamp32, is written by the Busy owner before release_after_write
+    /// and read by the owner after a successful acquire; the slot state's
+    /// release/acquire carries it across threads. What an Empty slot holds is
+    /// never asked.
+    [[nodiscard]] auto slot_holds(size_t idx, int64_t time) const noexcept -> bool;
     /// Record the presentation time of the sample being written to a slot.
     void set_slot_time(size_t idx, int64_t time) noexcept;
-
-    /// slot_time() of a slot nothing has been written to.
-    static constexpr int64_t never_written_time = std::numeric_limits<int64_t>::min();
 
     size_t capacity_{0};
     size_t channels_{0};
 
   private:
     std::atomic<int64_t> center_time_{0};
+    /// center_time_ as a TimeStamp32, stored with it, for the producer's check of each frame.
+    std::atomic<TimeStamp32> center_stamp_{0};
+    RingIndex ring_index_{};
     std::pmr::memory_resource* slot_resource_{std::pmr::get_default_resource()};
     ResourceArray<std::atomic<uint8_t>> slot_states_{};
-    ResourceArray<std::atomic<int64_t>> slot_times_{};
+    ResourceArray<std::atomic<TimeStamp32>> slot_times_{};
 };
 
 /// Lock-free SPSC audio queue with presentation-time indexed random access.
@@ -457,7 +510,7 @@ class AudioPresentationQueue : public AudioPresentationQueueBase
         if (!try_acquire_for_write(idx, time)) {
             return std::nullopt;
         }
-        if (time < load_center_time_acquire()) {
+        if (center_has_passed(time)) {
             drain_stale_slot(idx);
             return std::nullopt;
         }
@@ -492,7 +545,7 @@ class AudioPresentationQueue : public AudioPresentationQueueBase
     /// time (a producer with a stale view of center wrote it).
     [[nodiscard]] auto take_held_sample(size_t idx, int64_t time, size_t channel) noexcept -> T
     {
-        if (slot_time(idx) != time) {
+        if (!slot_holds(idx, time)) {
             drain_stale_slot(idx);
             return T{};
         }
@@ -510,7 +563,7 @@ class AudioPresentationQueue : public AudioPresentationQueueBase
         size_t const num_channels = (dst.size() < channels_) ? dst.size() : channels_;
         size_t const idx = time_to_index(time);
         auto const outcome = try_acquire_for_read(idx);
-        if (outcome == ReadAcquireOutcome::Acquired && slot_time(idx) == time) {
+        if (outcome == ReadAcquireOutcome::Acquired && slot_holds(idx, time)) {
             copy_frame_out(idx, i, dst, num_channels, drain);
             ++result.frames_with_data;
             return;

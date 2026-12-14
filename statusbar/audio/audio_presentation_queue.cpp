@@ -17,6 +17,7 @@ AudioPresentationQueueBase::AudioPresentationQueueBase(
     : capacity_(capacity)
     , channels_(channels)
     , center_time_(0)
+    , ring_index_(capacity)
     , slot_resource_(resource != nullptr ? resource : std::pmr::get_default_resource())
 {}
 
@@ -24,7 +25,9 @@ void AudioPresentationQueueBase::init_base(size_t channels, size_t capacity) noe
 {
     channels_ = channels;
     capacity_ = capacity;
+    ring_index_ = RingIndex{capacity};
     center_time_.store(0, std::memory_order_relaxed);
+    center_stamp_.store(0, std::memory_order_relaxed);
 }
 
 auto AudioPresentationQueueBase::center_time() const noexcept -> int64_t
@@ -65,24 +68,20 @@ auto AudioPresentationQueueBase::load_center_time_relaxed() const noexcept -> in
 void AudioPresentationQueueBase::store_center_time_relaxed(int64_t value) noexcept
 {
     center_time_.store(value, std::memory_order_relaxed);
+    center_stamp_.store(stamp_of(value), std::memory_order_relaxed);
 }
 
 void AudioPresentationQueueBase::store_center_time_release(int64_t value) noexcept
 {
     center_time_.store(value, std::memory_order_release);
+    center_stamp_.store(stamp_of(value), std::memory_order_release);
 }
 
-auto AudioPresentationQueueBase::time_to_index(int64_t time) const noexcept -> size_t
-{
-    // Handle negative times and large positive times correctly
-    // Use modulo that always returns positive result
-    int64_t const cap = static_cast<int64_t>(capacity_);
-    int64_t mod = time % cap;
-    if (mod < 0) {
-        mod += cap;
-    }
-    return static_cast<size_t>(mod);
-}
+RingIndex::RingIndex(size_t const capacity) noexcept
+    : capacity_{static_cast<int64_t>(capacity == 0 ? 1 : capacity)}
+    , mask_{capacity == 0 ? 0U : static_cast<uint64_t>(capacity) - 1U}
+    , masked_{capacity == 0 || (capacity & (capacity - 1U)) == 0}
+{}
 
 auto AudioPresentationQueueBase::is_time_in_range(int64_t time) const noexcept -> bool
 {
@@ -95,10 +94,7 @@ void AudioPresentationQueueBase::init_slot_states(size_t capacity)
     // Value-initialised (C++20): for std::atomic<uint8_t> that means zero,
     // which is SlotState::Empty.
     slot_states_ = make_resource_array<std::atomic<uint8_t>>(capacity, slot_resource_);
-    slot_times_ = make_resource_array<std::atomic<int64_t>>(capacity, slot_resource_);
-    for (size_t i = 0; i < capacity; ++i) {
-        slot_times_[i].store(never_written_time, std::memory_order_relaxed);
-    }
+    slot_times_ = make_resource_array<std::atomic<TimeStamp32>>(capacity, slot_resource_);
 }
 
 void AudioPresentationQueueBase::reset_all_slots() noexcept
@@ -108,7 +104,7 @@ void AudioPresentationQueueBase::reset_all_slots() noexcept
     }
     for (size_t i = 0; i < capacity_; ++i) {
         slot_states_[i].store(static_cast<uint8_t>(SlotState::Empty), std::memory_order_relaxed);
-        slot_times_[i].store(never_written_time, std::memory_order_relaxed);
+        slot_times_[i].store(0, std::memory_order_relaxed);
     }
 }
 
@@ -124,21 +120,22 @@ auto AudioPresentationQueueBase::try_acquire_for_write(size_t idx, int64_t time)
     // after its pass); it may be taken over. A sample for the same or a later
     // time is real data: never touch it. Only the producer writes slot times,
     // so its own relaxed read here is current.
-    if (expected != static_cast<uint8_t>(SlotState::Full) || slot_times_[idx].load(std::memory_order_relaxed) >= time) {
+    if (expected != static_cast<uint8_t>(SlotState::Full) ||
+        !stamp_is_before(slot_times_[idx].load(std::memory_order_relaxed), stamp_of(time))) {
         return false;
     }
     return slot_states_[idx].compare_exchange_strong(
         expected, static_cast<uint8_t>(SlotState::Busy), std::memory_order_acquire, std::memory_order_relaxed);
 }
 
-auto AudioPresentationQueueBase::slot_time(size_t idx) const noexcept -> int64_t
+auto AudioPresentationQueueBase::slot_holds(size_t idx, int64_t time) const noexcept -> bool
 {
-    return slot_times_[idx].load(std::memory_order_relaxed);
+    return slot_times_[idx].load(std::memory_order_relaxed) == stamp_of(time);
 }
 
 void AudioPresentationQueueBase::set_slot_time(size_t idx, int64_t time) noexcept
 {
-    slot_times_[idx].store(time, std::memory_order_relaxed);
+    slot_times_[idx].store(stamp_of(time), std::memory_order_relaxed);
 }
 
 auto AudioPresentationQueueBase::try_acquire_for_read(size_t idx) noexcept -> ReadAcquireOutcome

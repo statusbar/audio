@@ -8,10 +8,12 @@
 #include "statusbar/status/status.hpp"
 #include "statusbar/test/test.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory_resource>
 #include <span>
 #include <vector>
@@ -59,7 +61,7 @@ TEST(presentation_queue_construct, all_of_its_room_comes_from_its_resource)
     {
         AudioPresentationQueue<float> queue(2, 256, &resource);
         size_t const samples = 2 * 256 * sizeof(float);
-        size_t const slots = 256 * (sizeof(std::atomic<uint8_t>) + sizeof(std::atomic<int64_t>));
+        size_t const slots = 256 * AudioPresentationQueueBase::SLOT_OCTETS;
         EXPECT_TRUE(resource.held >= samples + slots);
         EXPECT_TRUE(queue.write_sample(3, 1, 0.5F));
         EXPECT_EQ(queue.read_sample(3, 1), 0.5F);
@@ -851,6 +853,112 @@ TEST(presentation_queue_stale_producer, multichannel_write_has_the_same_guard)
     auto const result = read_frames(queue, 4, out);
     EXPECT_EQ(result.frames_stale, 0);
     EXPECT_EQ(result.frames_with_data, 0);
+}
+
+// --- The ring index and the 32-bit time stamps ---------------------------------------------------
+
+namespace {
+
+/// The plain remainder the ring index stands for: t mod capacity, never negative.
+auto plain_index(int64_t const time, size_t const capacity) -> size_t
+{
+    auto const cap = static_cast<int64_t>(capacity);
+    return static_cast<size_t>(((time % cap) + cap) % cap);
+}
+
+/// The edges of int64_t and of 32 bits, and a spread of times between them from a fixed
+/// linear congruential sequence (the same every run).
+auto index_times() -> std::vector<int64_t>
+{
+    constexpr int64_t MAX = std::numeric_limits<int64_t>::max();
+    constexpr int64_t MIN = std::numeric_limits<int64_t>::min();
+    std::vector<int64_t> times{MIN, MIN + 1, MAX, MAX - 1, 0, 1, -1};
+    for (int64_t const edge : {int64_t{1} << 31, int64_t{1} << 32, int64_t{1} << 62}) {
+        for (int64_t d = -3; d <= 3; ++d) {
+            times.push_back(edge + d);
+            times.push_back(-edge + d);
+        }
+    }
+    for (int64_t t = -5000; t <= 5000; ++t) {
+        times.push_back(t);
+    }
+    uint64_t x = 0x9E3779B97F4A7C15U;
+    for (int i = 0; i < 100'000; ++i) {
+        x = (x * 6364136223846793005U) + 1442695040888963407U;
+        times.push_back(static_cast<int64_t>(x));
+    }
+    return times;
+}
+
+}  // namespace
+
+// The ring index worked out once for a capacity gives the plain remainder for every time: with
+// the low bits for a power of two, with a division for any other capacity.
+TEST(presentation_queue_ring_index, matches_the_plain_remainder_over_the_whole_range)
+{
+    auto const times = index_times();
+    for (size_t const capacity : {1U, 2U, 3U, 5U, 7U, 8U, 48U, 100U, 256U, 1000U, 4096U, 65536U, 1000003U}) {
+        RingIndex const index{capacity};
+        size_t wrong = 0;
+        for (int64_t const t : times) {
+            wrong += index(t) == plain_index(t, capacity) ? 0U : 1U;
+        }
+        EXPECT_EQ(wrong, 0U);
+    }
+}
+
+TEST(presentation_queue_ring_index, a_ring_of_no_slots_puts_every_time_at_zero)
+{
+    RingIndex const index{0};
+    EXPECT_EQ(index(0), 0U);
+    EXPECT_EQ(index(12345), 0U);
+    EXPECT_EQ(index(-7), 0U);
+    EXPECT_EQ(index(std::numeric_limits<int64_t>::min()), 0U);
+}
+
+// Two stamps tell which time is earlier across 32-bit wraps, for times less than 2^31 apart.
+TEST(presentation_queue_stamps, order_holds_across_the_32_bit_wrap)
+{
+    constexpr int64_t WRAP = int64_t{1} << 32;
+    EXPECT_TRUE(stamp_is_before(stamp_of(WRAP - 1), stamp_of(WRAP)));
+    EXPECT_FALSE(stamp_is_before(stamp_of(WRAP), stamp_of(WRAP - 1)));
+    EXPECT_TRUE(stamp_is_before(stamp_of(-1), stamp_of(0)));
+    EXPECT_FALSE(stamp_is_before(stamp_of(5), stamp_of(5)));
+    EXPECT_TRUE(stamp_is_before(stamp_of(WRAP - 1000), stamp_of(WRAP + 1000)));
+    EXPECT_TRUE(stamp_is_before(stamp_of(0), stamp_of((int64_t{1} << 31) - 1)));
+    EXPECT_EQ(stamp_of(WRAP + 7), stamp_of(7));
+}
+
+// A queue whose center crosses a 32-bit boundary of the time keeps every sample: written, held,
+// read back at its own time, and a later window's slot is not taken for an earlier one's.
+TEST(presentation_queue_stamps, samples_keep_their_times_across_the_32_bit_wrap)
+{
+    constexpr int64_t WRAP = int64_t{1} << 32;
+    AudioPresentationQueue<float> queue(1, 8);
+    queue.set_center_time(WRAP - 4);
+    std::array<float, 8> const in{1.0F, 2.0F, 3.0F, 4.0F, 5.0F, 6.0F, 7.0F, 8.0F};
+    std::array<InputAudioBufferFloat, 1> src{InputAudioBufferFloat{std::span<float const>(in)}};
+    EXPECT_EQ(queue.write(WRAP - 4, src), 8U);
+    EXPECT_EQ(queue.write_sample(WRAP + 4, 0, 9.0F), false);  // past the window
+    std::vector<float> out;
+    auto const result = read_frames(queue, 8, out);
+    EXPECT_EQ(result.frames_with_data, 8U);
+    EXPECT_TRUE(std::ranges::equal(out, in));
+    EXPECT_EQ(queue.center_time(), WRAP + 4);
+}
+
+// The producer's check of the consumer's center uses the stamps: a write behind a center that has
+// just crossed a 32-bit boundary is dropped, one at the center lands.
+TEST(presentation_queue_stamps, a_write_behind_a_center_past_the_wrap_is_dropped)
+{
+    constexpr int64_t WRAP = int64_t{1} << 32;
+    RacingQueue queue(1, 8);
+    queue.set_center_time(WRAP - 4);
+    std::vector<float> out;
+    (void)read_frames(queue, 6, out);  // center WRAP + 2
+    EXPECT_FALSE(queue.write_sample_seen_from(WRAP - 4, WRAP + 1, 0.5F));
+    EXPECT_TRUE(queue.write_sample_seen_from(WRAP - 4, WRAP + 2, 0.25F));
+    EXPECT_EQ(queue.read_sample(WRAP + 2, 0), 0.25F);
 }
 
 TEST_MAIN(statusbar_audio, audio_presentation_queue_test)
