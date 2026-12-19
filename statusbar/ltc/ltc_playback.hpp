@@ -49,9 +49,14 @@ struct LocalTimeInfo
     double epoch_seconds;  ///< Time as seconds since epoch (for timing calculations)
 };
 
-/// Get local time information from current system clock. Calls localtime_r,
+/// Local time information for the instant it is told. Calls localtime_r,
 /// which takes a lock and may allocate: not for the audio thread.
+/// @param now The instant, on the system clock
 /// @return LocalTimeInfo containing local time, milliseconds, and epoch seconds
+[[nodiscard]] auto local_time_info_at(std::chrono::system_clock::time_point now) noexcept -> LocalTimeInfo;
+
+/// The same for the instant the system clock reads now: for a caller that
+/// owns no tick. A test tells local_time_info_at an instant of its own.
 [[nodiscard]] auto get_local_time_info() noexcept -> LocalTimeInfo;
 
 /// Local time's offset from UTC in seconds (daylight saving included) at the

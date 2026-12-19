@@ -12,7 +12,9 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <ctime>
 #include <expected>
 #include <print>
 #include <span>
@@ -20,6 +22,31 @@
 #include <vector>
 
 using namespace statusbar::ltc;
+
+namespace {
+
+/// The instant the playback tests are told, 2026-12-18 12:34:56.250 UTC. No
+/// test here reads a clock, so each checks the same instant on every run.
+[[nodiscard]] auto told_time_info() -> LocalTimeInfo
+{
+    return local_time_info_at(std::chrono::system_clock::time_point{std::chrono::milliseconds{1'797'597'296'250}});
+}
+
+[[nodiscard]] auto same_time_of_day(std::tm const& a, std::tm const& b) -> bool
+{
+    return a.tm_hour == b.tm_hour && a.tm_min == b.tm_min && a.tm_sec == b.tm_sec;
+}
+
+/// local_time_from_epoch agrees with localtime_r at the instant it is told.
+auto expect_matches_localtime(int64_t const millis_since_epoch) -> void
+{
+    auto const ti = local_time_info_at(std::chrono::system_clock::time_point{std::chrono::milliseconds{millis_since_epoch}});
+    auto const derived = local_time_from_epoch(ti.epoch_seconds, utc_offset_seconds_at(ti.epoch_seconds));
+    EXPECT_TRUE(same_time_of_day(derived.local_time, ti.local_time));
+    EXPECT_EQ(derived.millis, ti.millis);
+}
+
+}  // namespace
 
 // Static assertions for constexpr verification
 
@@ -1181,7 +1208,7 @@ TEST(playback, get_realtime_timestamp)
 TEST(playback, from_realtime_with_offset)
 {
     // Test with zero offset (default)
-    auto time_info = get_local_time_info();
+    auto time_info = told_time_info();
     auto tc_default = Timecode::from_realtime(FrameRate::Rate_30_NDF, time_info.local_time, time_info.millis);
     auto tc_zero = Timecode::from_realtime(FrameRate::Rate_30_NDF, time_info.local_time, time_info.millis, 0);
 
@@ -1198,7 +1225,7 @@ TEST(playback, from_realtime_with_offset)
 TEST(playback, from_realtime_with_offset_drop_frame)
 {
     // Test drop frame adjustment
-    auto time_info = get_local_time_info();
+    auto time_info = told_time_info();
     auto tc = Timecode::from_realtime(FrameRate::Rate_29_97_DF, time_info.local_time, time_info.millis, 0);
     EXPECT_TRUE(tc.is_valid());  // Should never return an invalid drop frame timecode
 }
@@ -1358,7 +1385,7 @@ TEST(playback, servo_callback_basic)
     Timecode start_tc{.hours = 1, .minutes = 0, .seconds = 0, .frames = 0, .rate = FrameRate::Rate_30_NDF};
     servo.set_timecode(start_tc);
 
-    auto time_info = get_local_time_info();
+    auto time_info = told_time_info();
     ServoPlaybackState state(&servo, 48000, FrameRate::Rate_30_NDF, time_info.epoch_seconds);
     state.sample_buffer.reserve(512);
 
@@ -1377,14 +1404,12 @@ TEST(playback, servo_callback_basic)
 TEST(playback, local_time_from_epoch_matches_localtime)
 {
     // The arithmetic form the audio thread uses agrees with localtime_r for
-    // the same instant, given the offset the control thread published.
-    auto const ti = get_local_time_info();
-    auto const offset = utc_offset_seconds_at(ti.epoch_seconds);
-    auto const derived = local_time_from_epoch(ti.epoch_seconds, offset);
-    EXPECT_EQ(derived.local_time.tm_hour, ti.local_time.tm_hour);
-    EXPECT_EQ(derived.local_time.tm_min, ti.local_time.tm_min);
-    EXPECT_EQ(derived.local_time.tm_sec, ti.local_time.tm_sec);
-    EXPECT_EQ(derived.millis, ti.millis);
+    // the same instant, given the offset the control thread published. The
+    // instants are told: one in December and one in July, so a zone with
+    // daylight saving is checked on both sides of it, and .324 s is a value
+    // that a double holds just below itself.
+    expect_matches_localtime(1'797'597'296'324);
+    expect_matches_localtime(1'782'875'045'500);
 
     // Fixed points: 1970-01-01 01:02:03.250 UTC with a -8 h offset is 17:02:03 the day before.
     auto const west = local_time_from_epoch(3723.25, -8 * 3600);
@@ -1397,12 +1422,26 @@ TEST(playback, local_time_from_epoch_matches_localtime)
     EXPECT_EQ(east.local_time.tm_min, 32);
 }
 
+TEST(playback, local_time_from_epoch_keeps_the_millisecond)
+{
+    // Every whole millisecond of one second, as seconds in a double. About
+    // half of them sit just below their value there, and none may come out
+    // a millisecond short.
+    constexpr double SECOND = 1'797'597'296.0;
+    int32_t wrong = 0;
+    for (int32_t ms = 0; ms < 1000; ++ms) {
+        wrong += local_time_from_epoch(SECOND + (static_cast<double>(ms) / 1000.0), 0).millis == ms ? 0 : 1;
+    }
+    EXPECT_EQ(wrong, 0);
+    EXPECT_EQ(local_time_from_epoch(1'797'597'296.324, 0).millis, 324);
+}
+
 TEST(playback, servo_callback_never_grows_its_buffer)
 {
     ServoGenerator servo(Generator::SampleRate::Rate_48000, FrameRate::Rate_30_NDF);
     servo.set_timecode(Timecode{.rate = FrameRate::Rate_30_NDF});
 
-    auto const ti = get_local_time_info();
+    auto const ti = told_time_info();
     ServoPlaybackState state(&servo, 48000, FrameRate::Rate_30_NDF, ti.epoch_seconds);
     state.prepare(1024);
     state.utc_offset_seconds.store(utc_offset_seconds_at(ti.epoch_seconds));
@@ -1443,7 +1482,7 @@ TEST(playback, servo_callback_stopped)
 {
     ServoGenerator servo(Generator::SampleRate::Rate_48000, FrameRate::Rate_30_NDF);
 
-    auto time_info = get_local_time_info();
+    auto time_info = told_time_info();
     ServoPlaybackState state(&servo, 48000, FrameRate::Rate_30_NDF, time_info.epoch_seconds);
     state.set_running(false);  // Stop playback
 
@@ -1464,7 +1503,7 @@ TEST(playback, servo_callback_output_in_range)
     Timecode start_tc{.rate = FrameRate::Rate_30_NDF};
     servo.set_timecode(start_tc);
 
-    auto time_info = get_local_time_info();
+    auto time_info = told_time_info();
     ServoPlaybackState state(&servo, 48000, FrameRate::Rate_30_NDF, time_info.epoch_seconds);
     state.sample_buffer.reserve(512);
 
@@ -1486,7 +1525,7 @@ TEST(playback, servo_callback_with_offset)
 {
     ServoGenerator servo(Generator::SampleRate::Rate_48000, FrameRate::Rate_30_NDF);
 
-    auto time_info = get_local_time_info();
+    auto time_info = told_time_info();
     int32_t offset = 9 * 3600;  // 9 AM offset
     ServoPlaybackState state(&servo, 48000, FrameRate::Rate_30_NDF, time_info.epoch_seconds, offset);
     state.sample_buffer.reserve(512);

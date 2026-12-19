@@ -67,11 +67,10 @@ auto parse_time_offset(std::string_view str) noexcept -> std::optional<int32_t>
     return (*h * 3600) + (*m * 60) + *s;
 }
 
-auto get_local_time_info() noexcept -> LocalTimeInfo
+auto local_time_info_at(std::chrono::system_clock::time_point const now) noexcept -> LocalTimeInfo
 {
     using namespace std::chrono;
 
-    auto now = system_clock::now();
     auto time_t_now = system_clock::to_time_t(now);
     auto duration_since_epoch = now.time_since_epoch();
     auto millis = static_cast<int32_t>(duration_cast<milliseconds>(duration_since_epoch).count() % 1000);
@@ -85,6 +84,11 @@ auto get_local_time_info() noexcept -> LocalTimeInfo
 #endif
 
     return {.local_time = tm_local, .millis = millis, .epoch_seconds = epoch_seconds};
+}
+
+auto get_local_time_info() noexcept -> LocalTimeInfo
+{
+    return local_time_info_at(std::chrono::system_clock::now());
 }
 
 auto utc_offset_seconds_at(double epoch_seconds) noexcept -> int32_t
@@ -133,7 +137,11 @@ auto local_time_from_epoch(double epoch_seconds, int32_t utc_offset_seconds) noe
 {
     double const whole = std::floor(epoch_seconds);
     int64_t const local_seconds = static_cast<int64_t>(whole) + utc_offset_seconds;
-    auto const millis = static_cast<int32_t>((epoch_seconds - whole) * 1000.0);
+    // A double holds an instant of today to a quarter of a microsecond, so
+    // .324 s arrives as .3239999. Round to the microsecond before taking the
+    // millisecond, or half of all whole-millisecond instants come out one short.
+    auto const micros = static_cast<int64_t>(std::floor(((epoch_seconds - whole) * 1'000'000.0) + 0.5));
+    auto const millis = static_cast<int32_t>(micros / 1000);
     return {
         .local_time = time_of_day(seconds_into_day(local_seconds)),
         .millis = std::clamp<int32_t>(millis, 0, 999),
