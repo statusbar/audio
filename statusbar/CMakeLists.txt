@@ -84,12 +84,16 @@ if(NOT STATUSBAR_AGGREGATE_BUILD)
               statusbar::toml
               statusbar::tsn
               statusbar::tui)
-  if(STATUSBAR_ENABLE_PIPEWIRE)
-    target_link_libraries(statusbar INTERFACE statusbar-audio_pipewire)
-  endif()
 endif()
 
 # Standalone per-package test binary (statusbar_package_test_binary in
 # cmake/module.cmake); the outer aggregate build builds one combined
 # statusbar_test from every aggregated package instead.
 statusbar_package_test_binary()
+
+# The PipeWire module is not part of the `statusbar` target every program of
+# this package links, so that none of them needs the PipeWire library: only what
+# names the module links it. Its unit tests are in the test binary.
+if(STATUSBAR_ENABLE_PIPEWIRE AND TARGET statusbar_test)
+  target_link_libraries(statusbar_test PRIVATE statusbar-audio_pipewire)
+endif()

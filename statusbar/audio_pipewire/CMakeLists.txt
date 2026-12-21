@@ -24,6 +24,7 @@ statusbar_add_module(
   audio_pipewire_stream_test.cpp)
 
 add_executable(audio_pipewire_tone_tool audio_pipewire_tone_tool.cpp)
-target_link_libraries(audio_pipewire_tone_tool PRIVATE statusbar)
+target_link_libraries(audio_pipewire_tone_tool PRIVATE statusbar
+                                                       statusbar-audio_pipewire)
 set_target_properties(audio_pipewire_tone_tool
                       PROPERTIES OUTPUT_NAME statusbar-audio-pipewire-tone)

@@ -36,6 +36,11 @@ case "$STATUSBAR_TOOLCHAIN" in
   *)   STATUSBAR_STATIC_CXX="${STATUSBAR_STATIC_CXX:-OFF}" ;;
 esac
 
+# STATUSBAR_ENABLE_PIPEWIRE=ON also builds the audio_pipewire module. The
+# builder image has no PipeWire headers, so the build installs them in its
+# container first, and statusbar-audio-dev then depends on them.
+STATUSBAR_ENABLE_PIPEWIRE="${STATUSBAR_ENABLE_PIPEWIRE:-OFF}"
+
 DEBIAN_VERSION="${DEBIAN_VERSION:-$_default_debian}"
 TARGET_PLATFORM="${TARGET_PLATFORM:-linux/arm64}"
 ENGINE="${CONTAINER_ENGINE:-podman}"
@@ -144,6 +149,7 @@ echo "=== building statusbar-$PKG .deb packages (Debian $DEBIAN_VERSION) ==="
   -e "PKG=$PKG" \
   -e "STATUSBAR_TOOLCHAIN=$STATUSBAR_TOOLCHAIN" \
   -e "STATUSBAR_STATIC_CXX=$STATUSBAR_STATIC_CXX" \
+  -e "STATUSBAR_ENABLE_PIPEWIRE=$STATUSBAR_ENABLE_PIPEWIRE" \
   -e "DEB_REVISION=$DEB_REVISION" \
   "$IMAGE" bash -euo pipefail -c '
     debs=()
@@ -154,11 +160,16 @@ echo "=== building statusbar-$PKG .deb packages (Debian $DEBIAN_VERSION) ==="
       apt-get update -qq
       apt-get install -y --no-install-recommends "${debs[@]}"
     fi
+    if [ "$STATUSBAR_ENABLE_PIPEWIRE" = ON ]; then
+      apt-get update -qq
+      apt-get install -y --no-install-recommends libpipewire-0.3-dev
+    fi
     cmake -Wno-dev -S /src -B /build -G Ninja \
       --toolchain /usr/local/lib/cmake/statusbar-core/toolchain-"$STATUSBAR_TOOLCHAIN".cmake \
       -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local \
       -DENABLE_FUZZING=OFF \
       -DENABLE_STATIC_CXX_RUNTIME="$STATUSBAR_STATIC_CXX" \
+      -DSTATUSBAR_ENABLE_PIPEWIRE="$STATUSBAR_ENABLE_PIPEWIRE" \
       -DCMAKE_C_COMPILER_LAUNCHER=ccache \
       -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
     cmake --build /build

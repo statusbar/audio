@@ -71,6 +71,12 @@ if(NOT STATUSBAR_AGGREGATE_BUILD)
   set(CPACK_DEBIAN_DEVEL_PACKAGE_DEPENDS
       "statusbar-audio (>= ${PROJECT_VERSION}), statusbar-core-dev (>= ${statusbar-core_VERSION})"
   )
+  # The package config of a build with the PipeWire module looks PipeWire up for
+  # every project that finds statusbar-audio.
+  if(STATUSBAR_ENABLE_PIPEWIRE)
+    string(APPEND CPACK_DEBIAN_DEVEL_PACKAGE_DEPENDS
+           ", libpipewire-0.3-dev (>= 1.4.0)")
+  endif()
   set(CPACK_RPM_DEVEL_PACKAGE_REQUIRES
       "statusbar-audio >= ${PROJECT_VERSION}, statusbar-core-devel >= ${statusbar-core_VERSION}"
   )

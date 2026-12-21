@@ -197,3 +197,8 @@ statusbar packages.
 
 The statusbar-core `.deb`s must already be in `../deb-output/`: run
 `./container-build.sh` in a sibling statusbar-core checkout first.
+
+`STATUSBAR_ENABLE_PIPEWIRE=ON ./container-build.sh` builds the packages
+with the `audio_pipewire` module. The build installs `libpipewire-0.3-dev`
+in its container, and `statusbar-audio-dev` then depends on it; the runtime
+package links no PipeWire library either way.
