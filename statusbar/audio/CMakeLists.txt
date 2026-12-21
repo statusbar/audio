@@ -10,6 +10,8 @@ set(_audio_sources
     audio_provider.cpp
     audio_bw64_writer.cpp
     audio_bw64_reader.cpp
+    audio_rate_match_loop.cpp
+    audio_rate_matched_ring.cpp
     audio_ring.cpp)
 
 if(APPLE)
@@ -27,17 +29,22 @@ statusbar_add_module(
   statusbar-dsp
   statusbar::status
   statusbar::itc
+  statusbar::realtime
   TESTS
   audio_callback_holder_test.cpp
   audio_config_test.cpp
   audio_convert_test.cpp
   audio_mock_test.cpp
   audio_presentation_queue_test.cpp
+  audio_rate_match_loop_test.cpp
+  audio_rate_matched_ring_test.cpp
   audio_render_thread_test.cpp
   audio_test.cpp
   audio_bw64_writer_test.cpp
   audio_bw64_reader_test.cpp
-  audio_timing_test.cpp)
+  audio_timing_test.cpp
+  FUNCTIONAL_TESTS
+  audio_rate_matched_ring_functional_test.cpp)
 
 # Fuzz harness (built only when -DENABLE_FUZZING=ON).
 add_audio_fuzzer(${CMAKE_CURRENT_LIST_DIR}/audio_bw64_reader_fuzzer.cpp)

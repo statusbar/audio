@@ -44,6 +44,16 @@ Three layers cooperate:
    for AVB/TSN-style packet streams that arrive out of order with
    presentation timestamps.
 
+Two clocks that are not locked to each other need more than a ring
+between them: one runs a few parts per million fast, and the ring
+slowly fills or drains. `RateMatchedPlaybackRing` and
+`RateMatchedCaptureRing` put an `AudioRing` between a client's thread
+and a device's, and a `RateMatchLoop` on the device's side. Once in
+each device cycle the device's call answers with the client clock's rate
+over the device clock's, as a `realtime::RateOffset`, for the device's
+resampler. The rings convert nothing themselves. See "Rate-matched
+rings" below.
+
 Sample data is **non-interleaved float32 by default**
 (`AudioConfig::non_interleaved = true`, `format = SampleFormat::Float32`).
 The callback receives one `InputAudioBuffer<T>` / `OutputAudioBuffer<T>`
@@ -63,6 +73,10 @@ the stream.
 - `OutputStream` / `InputStream` — abstract stream interfaces with `create()` / `start()` / `stop()` / `is_running()` / `config()` / `stream_time()` / `device()` and `effective_sample_rate()` / `effective_period_frames()` / `effective_buffer_frames()`.
 - `IDeviceProvider` / `IStreamFactory` / `ProviderGuard` — pluggable provider interfaces plus an RAII guard for temporarily swapping them.
 - `AudioRing<T>` (+ `AudioRingBase`) — SPSC lock-free non-interleaved ring buffer with `push()` / `pop()` / `peek()` / `skip()` / `available_read()` / `available_write()`; storage comes from a `std::pmr::memory_resource`.
+- `RateMatchConfig` / `RateMatchPlan` — what a rate match is asked to be (sample rate, channels, target fill, longest device cycle, loop bandwidth, rate limit), and the checked form of it. `RateMatchPlan::make()` answers `AudioError::InvalidConfig` for a value out of range or a loop too fast for the longest cycle; a plan that exists is always usable, and works out the ring's size.
+- `RateMatchLoop` — the loop alone: `update(ahead_frames, cycle_frames)` once a device cycle, answering a `realtime::RateOffset`; `rejoin()` after the fill was put back by a jump. Two low-pass poles, then a proportional and integral stage that stops integrating at the rate limit. It reads no clock. `rate_ratio()` gives a `RateOffset` as the ratio a resampler takes.
+- `RateMatchedPlaybackRing` / `RateMatchedCaptureRing` (+ `RateMatchedRingBase`) — the rings. Playback: the client's `push()` returns a `Status`, the device's `pop()` returns the rate. Capture: the device's `push()` returns the rate, the client's `pop()` returns a `Status`. `counts()`, `fill()`, `running()` and `rate()` are for any thread.
+- `RateMatchCounts` / `RateMatchFill` — starts, underruns, times too full, blocks dropped and blocks refused; and the fill at the low point of the device's cycle (last, lowest, highest) since the last start.
 - `AudioPresentationQueue<T>` (+ `AudioPresentationQueueBase`) — SPSC lock-free time-indexed queue. `write()` / `write_sample()` deposit samples at a presentation time, `read()` consumes a window starting at `center_time()` and advances, `peek()` looks without consuming, `read_sample()` reads one slot; missing slots read as zero. Each slot remembers the presentation time of the sample it holds (see the notes below).
 - `AudioPresentationQueue<T>::ReadResult` — what `read()` / `peek()` found: `frames_read`, `frames_with_data`, `frames_dropped_racing` (the producer held the slot) and `frames_stale` (the slot held a sample for an earlier time). `frames_read - frames_with_data - frames_dropped_racing - frames_stale` is the count never written.
 - `Bw64Writer` — streaming float32 RIFF/WAVE writer with a BWF `bext` chunk; `open()` / `write_samples()` / `close()`.
@@ -136,6 +150,8 @@ int main()
 - `statusbar/audio/audio_stream.hpp` — `OutputStream` / `InputStream` abstract base classes and `create()` factory entry points.
 - `statusbar/audio/audio_provider.hpp` — `IDeviceProvider`, `IStreamFactory`, `get_*` / `set_*` provider hooks, `reset_providers()`, `ProviderGuard`.
 - `statusbar/audio/audio_ring.hpp` — `AudioRingBase`, `AudioRing<T>` SPSC FIFO ring buffer.
+- `statusbar/audio/audio_rate_match_loop.hpp` — `RateMatchConfig`, `RateMatchPlan`, `RateMatchLoop`, `rate_ratio()`.
+- `statusbar/audio/audio_rate_matched_ring.hpp` — `RateMatchedPlaybackRing`, `RateMatchedCaptureRing`, `RateMatchedRingBase`, `RateMatchCounts`, `RateMatchFill`.
 - `statusbar/audio/audio_presentation_queue.hpp` — `AudioPresentationQueueBase`, `AudioPresentationQueue<T>` time-indexed SPSC queue.
 - `statusbar/audio/audio_bw64_writer.hpp` — `Bw64Writer` (BWF / RIFF WAVE writer with `bext` metadata).
 - `statusbar/audio/audio_bw64_reader.hpp` — `parse_bw64()`, `Bw64Info`, `Bw64Format`, `Bw64Bext`, `Bw64Sample`, `Bw64Container`, `bw64_channel_label()`.
@@ -145,7 +161,7 @@ int main()
 
 ## Dependencies
 
-- **Statusbar modules:** `status` from `statusbar-core` (`Status` / `StatusValue<T>` thread through `create()` / `start()` / validation / BW64 / convert), `itc` from `statusbar-core` (`itc::Published<double>` exposes `stream_time` from the mock streams), `sg14` from `statusbar-core` (`inplace_function` backs `AudioCallback<T>`); [`dsp`](DSP_MODULE.md), a sibling module in this package (`dsp::lround` in `audio_timing.hpp`, `dsp::zero` in `audio_presentation_queue.hpp`).
+- **Statusbar modules:** `status` from `statusbar-core` (`Status` / `StatusValue<T>` thread through `create()` / `start()` / validation / BW64 / convert), `itc` from `statusbar-core` (`itc::Published<double>` exposes `stream_time` from the mock streams), `sg14` from `statusbar-core` (`inplace_function` backs `AudioCallback<T>`), `realtime` from `statusbar-core` (`realtime::RateOffset`, the rate a rate-matched ring answers with); [`dsp`](DSP_MODULE.md), a sibling module in this package (`dsp::lround` in `audio_timing.hpp`, `dsp::zero` in `audio_presentation_queue.hpp`).
 - **System / external:**
   - macOS: `AudioUnit.framework`, `AudioToolbox.framework`, `CoreAudio.framework`, `CoreFoundation.framework`.
   - Linux: `libasound2` (ALSA).
@@ -166,6 +182,62 @@ int main()
 - **Mocks run a real thread.** `MockOutputStream` / `MockInputStream` spawn a `std::thread` that calls the user callback every `callback_frames` worth of simulated time. Install them through `ProviderGuard` so the swap is undone on destruction. `wait_until_stopped()` blocks until the simulation has stopped by itself (`max_callbacks` reached, or the callback asked for the stop), so a test needs no sleep.
 - **`parse_bw64()` copies nothing.** The result's views point into the span given and are good for as long as it is. A `data` chunk cut short by the end of the span is not an error: `frames` counts what is there and `complete()` is false, so a file still being written reads as far as it goes; every other chunk must be whole (`AudioError::MalformedFile`). 8-bit PCM, 64-bit float, A-law, mu-law and compressed tags are `AudioError::UnsupportedFormat`.
 - **`Bw64Writer` is RIFF, not RF64.** Files larger than 4 GiB are rejected; the RF64 `ds64` extension is not implemented. Samples are channel-interleaved float32 even though stream callbacks are non-interleaved — convert on the way to the writer. `clamp_sample()` maps NaN to `0.0F`; the float-to-int converters rely on it, since propagating NaN through `static_cast<int32_t>` is undefined behaviour.
+
+## Rate-matched rings
+
+The client is whatever makes or takes audio on its own sample clock. The
+device is whatever plays or captures it on another, with a resampler
+that can be told a ratio. Each ring has one client thread and one device
+thread.
+
+```cpp
+auto const plan = audio::RateMatchPlan::make(audio::RateMatchConfig{
+    .sample_rate_hz = 48'000, .channels = 2, .target_frames = 1024, .max_device_frames = 2048});
+audio::RateMatchedPlaybackRing ring{*plan};  // check plan first; it is a StatusValue
+
+// client thread, at each of its ticks
+auto const pushed = ring.push(block);        // BufferOverrun: no room, the block was dropped
+
+// device thread, in each cycle
+auto const rate = ring.pop(device_block);    // audio, or silence while the ring is not running
+resampler.set_ratio(audio::rate_ratio(rate));
+```
+
+- **The rate is the client's over the device's.** It is the number of
+  ring frames the resampler moves for each device frame, less one: above
+  zero when the client's clock is the faster. That holds in both
+  directions.
+- **The target is the fill at the low point of each device cycle:** just
+  after the device's pop in playback, just before its push in capture. A
+  frame waits in the ring for the target and, on average, half a device
+  cycle more. The target is the margin for a late wake of either thread,
+  and it is the longest block the client may move at once.
+- **The popping side starts and stops.** It starts when the ring holds
+  the target and one device cycle, exactly on the target. With too few
+  frames it counts an underrun and stops; with more than twice the target
+  at the low point it counts the ring as too full and stops. A stop
+  empties the ring, and so does the popping side's first look at it,
+  so audio that waited while one side was away is never played. While
+  stopped it gives silence.
+- **The pushing side never waits.** A block the ring has no room for is
+  dropped whole. Such drops are counted only while the other side is
+  running.
+- **A block is whole or refused.** One buffer for each channel, all of
+  one length, at least one frame; a device block no longer than
+  `max_device_frames`, a client block no longer than `target_frames`.
+  Anything else is counted in `refused` and, on a pop, given silence.
+- **The rate learned outlives a stop.** After an underrun the loop begins
+  again from the rate it had, not from one.
+- **Nothing here waits, locks, allocates after construction, or reads a
+  clock.** The ring's samples come from the `std::pmr::memory_resource`
+  given to the constructor.
+- **How steady it is** depends on how evenly the device's thread wakes.
+  In the unit tests' model (6-frame client ticks, 1024-frame device
+  cycles at 48 kHz, the default 20 mHz loop) a device that wakes up to
+  100 us late is answered within 0.3 ppm of the true rate once the loop
+  has settled, about a minute after a start. One that wakes up to 1 ms
+  late is answered within 30 ppm, and the fill stays within 60 frames
+  of the target. Those are from a model, not from hardware.
 
 ## Tools and fuzzer
 
