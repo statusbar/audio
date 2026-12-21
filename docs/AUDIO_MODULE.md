@@ -265,3 +265,4 @@ resampler.set_ratio(audio::rate_ratio(rate));
 ## Further reading
 
 - [LTC_MODULE.md](LTC_MODULE.md) — the timecode generator that plays through this module's streams.
+- [AUDIO_PIPEWIRE_MODULE.md](AUDIO_PIPEWIRE_MODULE.md) — PipeWire streams behind this module's interfaces, and the rate-matched rings at work.

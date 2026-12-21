@@ -36,6 +36,21 @@ add_subdirectory(engine)
 add_subdirectory(midi)
 add_subdirectory(osc)
 add_subdirectory(ltc)
+if(STATUSBAR_ENABLE_PIPEWIRE)
+  add_subdirectory(audio_pipewire)
+else()
+  # A build without the PipeWire module compiles none of its files and has no
+  # PipeWire headers to parse them with. They go on the list of sources of a
+  # choice the build did not take, which the block gate reads
+  # (cmake/platform_choices.cmake).
+  file(GLOB statusbar_audio_pipewire_files
+       "${CMAKE_CURRENT_SOURCE_DIR}/audio_pipewire/*.cpp"
+       "${CMAKE_CURRENT_SOURCE_DIR}/audio_pipewire/*.hpp")
+  foreach(path IN LISTS statusbar_audio_pipewire_files)
+    file(REAL_PATH "${path}" path)
+    file(APPEND "${STATUSBAR_OTHER_PLATFORM_SOURCES}" "${path}\n")
+  endforeach()
+endif()
 
 # Populate the package INTERFACE library — skipped under an outer aggregate
 # build, which populates a single shared `statusbar` itself.
@@ -69,6 +84,9 @@ if(NOT STATUSBAR_AGGREGATE_BUILD)
               statusbar::toml
               statusbar::tsn
               statusbar::tui)
+  if(STATUSBAR_ENABLE_PIPEWIRE)
+    target_link_libraries(statusbar INTERFACE statusbar-audio_pipewire)
+  endif()
 endif()
 
 # Standalone per-package test binary (statusbar_package_test_binary in

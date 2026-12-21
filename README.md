@@ -112,6 +112,7 @@ Use absolute paths if the packages are not siblings. In an IDE, add a
 | Option | Default | Effect |
 |---|---|---|
 | `STATUSBAR_ENABLE_ALSA` | `ON` | Linux only. `OFF` builds the audio module without libasound and without the ALSA backend, for slim containers and embedded targets. |
+| `STATUSBAR_ENABLE_PIPEWIRE` | `OFF` | Linux only. `ON` builds the `audio_pipewire` module and its tone tool; needs `libpipewire-0.3-dev`, 1.4.0 or later. See [docs/AUDIO_PIPEWIRE_MODULE.md](docs/AUDIO_PIPEWIRE_MODULE.md). |
 
 ### Shared build machinery
 

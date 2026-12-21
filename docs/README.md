@@ -10,6 +10,7 @@ headers under `statusbar/<module>/`.
 | Module  | Purpose                                                                              | Link                                 |
 |---------|--------------------------------------------------------------------------------------|--------------------------------------|
 | audio   | Cross-platform low-latency audio I/O — devices, streams, format conversion, BW64 read/write, mock backend. | [AUDIO_MODULE.md](AUDIO_MODULE.md)   |
+| audio_pipewire | Audio through PipeWire on Linux — streams behind the audio module's interfaces, and rate-matched playback and capture. Optional. | [AUDIO_PIPEWIRE_MODULE.md](AUDIO_PIPEWIRE_MODULE.md) |
 | dsp     | Real-time DSP primitives — biquads, smoothed gain, oscillator, levels, SIMD vec.     | [DSP_MODULE.md](DSP_MODULE.md)       |
 | engine  | Tiered real-time DSP graph — Elements driven by a slow control tier via lock-free pipes. | [ENGINE_MODULE.md](ENGINE_MODULE.md) |
 | ltc     | SMPTE Linear Timecode generation and playback with an audio-clock servo.             | [LTC_MODULE.md](LTC_MODULE.md)       |

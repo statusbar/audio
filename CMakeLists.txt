@@ -16,6 +16,13 @@ enable_testing()
 option(STATUSBAR_ENABLE_ALSA
        "Enable ALSA backend in audio/ (Linux only; requires libasound2-dev)" ON)
 
+# Audio through PipeWire, in its own module (statusbar/audio_pipewire). OFF by
+# default: it needs libpipewire-0.3-dev, version 1.4.0 or later, which not every
+# build host has.
+option(STATUSBAR_ENABLE_PIPEWIRE
+       "Build the PipeWire audio module (Linux; requires libpipewire-0.3-dev)"
+       OFF)
+
 # Modules register bench tools into this aggregate target. An outer aggregate
 # build supplies a single shared target instead.
 if(NOT STATUSBAR_AGGREGATE_BUILD)
