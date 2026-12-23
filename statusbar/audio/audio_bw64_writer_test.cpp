@@ -4,6 +4,7 @@
 #include "statusbar/audio/audio_bw64_writer.hpp"
 
 #include "statusbar/test/test.hpp"
+#include "statusbar/test/test_temp_dir.hpp"
 
 #include <array>
 #include <cstdint>
@@ -61,7 +62,8 @@ auto read_file(std::string const& path) -> std::vector<uint8_t>
 
 TEST(bw64_writer, empty_file_has_valid_headers)
 {
-    std::string const path = "/tmp/statusbar_bw64_empty.wav";
+    statusbar::test::TempDir const scratch{"bw64-test"};
+    std::string const path = (scratch.path() / "statusbar_bw64_empty.wav").string();
     std::remove(path.c_str());
 
     {
@@ -104,7 +106,8 @@ TEST(bw64_writer, empty_file_has_valid_headers)
 
 TEST(bw64_writer, samples_are_appended_and_sizes_patched)
 {
-    std::string const path = "/tmp/statusbar_bw64_samples.wav";
+    statusbar::test::TempDir const scratch{"bw64-test"};
+    std::string const path = (scratch.path() / "statusbar_bw64_samples.wav").string();
     std::remove(path.c_str());
 
     std::array<float, 8> samples{0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f};  // 4 stereo frames
@@ -137,7 +140,8 @@ TEST(bw64_writer, samples_are_appended_and_sizes_patched)
 
 TEST(bw64_writer, bad_sample_count_rejected)
 {
-    std::string const path = "/tmp/statusbar_bw64_bad.wav";
+    statusbar::test::TempDir const scratch{"bw64-test"};
+    std::string const path = (scratch.path() / "statusbar_bw64_bad.wav").string();
     std::remove(path.c_str());
 
     Bw64Writer w;
@@ -169,7 +173,8 @@ TEST(bw64_writer, open_invalid_params)
 
 TEST(bw64_writer, close_is_idempotent)
 {
-    std::string const path = "/tmp/statusbar_bw64_idem.wav";
+    statusbar::test::TempDir const scratch{"bw64-test"};
+    std::string const path = (scratch.path() / "statusbar_bw64_idem.wav").string();
     std::remove(path.c_str());
 
     Bw64Writer w;
