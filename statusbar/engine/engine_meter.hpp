@@ -114,12 +114,19 @@ class Meter
     [[nodiscard]] auto last_measurement() const noexcept -> measurement const& { return last_measurement_; }
 
   private:
-    void publish_and_reset() noexcept
-    {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+    // The peak and the RMS of the leg accumulated so far.
+    [[nodiscard]] auto accumulated_measurement() const noexcept -> measurement
+    {
         using std::sqrt;
         measurement m;
         m.peak = peak_accum_;
         m.rms = sqrt(statusbar::dsp::mul(sumsq_accum_, engine_consts::recip_samples_per_leg_f));
+        return m;
+    }
+
+    void publish_and_reset() noexcept
+    {
+        measurement const m = accumulated_measurement();
         last_measurement_ = m;
         if ((telemetry_pipe_ != nullptr) && telemetry_pipe_->can_publish()) {
             telemetry_pipe_->publish(m);
