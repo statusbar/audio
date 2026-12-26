@@ -1019,6 +1019,19 @@ struct OutputStreamLinux::Impl : StreamImplLinuxBase
         return negotiated_period_frames;
     }
 
+    // Ask in @p sw_params for silence behind the audio that has been played,
+    // so an underrun plays silence and not old audio. That is a silence
+    // threshold of 0 with a silence size of the boundary; the kernel refuses
+    // a silence size that is larger than the threshold and smaller than the
+    // boundary. The results are not checked
+    static void set_playback_silence(snd_pcm_t* pcm, snd_pcm_sw_params_t* sw_params)
+    {
+        snd_pcm_uframes_t boundary = 0;
+        snd_pcm_sw_params_get_boundary(sw_params, &boundary);
+        snd_pcm_sw_params_set_silence_threshold(pcm, sw_params, 0);
+        snd_pcm_sw_params_set_silence_size(pcm, sw_params, boundary);
+    }
+
     // Set the playback thresholds in @p sw_params. Only the start threshold
     // can fail the configuration; the results of the others are not checked
     statusbar::Status set_playback_thresholds(snd_pcm_t* pcm, snd_pcm_sw_params_t* sw_params, unsigned int actual_periods) const
@@ -1033,11 +1046,7 @@ struct OutputStreamLinux::Impl : StreamImplLinuxBase
         // Stop threshold: stop PCM when buffer drains completely
         snd_pcm_sw_params_set_stop_threshold(pcm, sw_params, negotiated_buffer_frames);
 
-        // Silence threshold: fill buffer tail with silence on underrun
-        snd_pcm_sw_params_set_silence_threshold(pcm, sw_params, 0);
-
-        // Silence size: fill entire buffer with silence when threshold is reached
-        snd_pcm_sw_params_set_silence_size(pcm, sw_params, negotiated_buffer_frames);
+        set_playback_silence(pcm, sw_params);
 
         return success();
     }
