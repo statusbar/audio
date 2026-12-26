@@ -450,57 +450,98 @@ auto handle_pcm_error(snd_pcm_t* pcm_handle, int err, std::atomic<bool>& running
     return true;  // Recovered successfully
 }
 
-}  // namespace
+// One period's interleaved buffer as ALSA reads or writes it, possibly over
+// several partial transfers
+struct PeriodBuffer
+{
+    uint8_t* base;                  // First byte of the period
+    size_t bytes_per_frame;         // Physical bytes per interleaved frame
+    snd_pcm_uframes_t period_size;  // Frames in the whole period
 
-// DeviceManagerLinux Implementation
+    // Where the data after the first @p frames_done frames starts
+    auto at(snd_pcm_uframes_t frames_done) const noexcept -> void* { return base + (frames_done * bytes_per_frame); }
 
-/// Build a DeviceInfo from an ALSA device hint
-/// @return DeviceInfo if the hint is valid and has channels, nullopt otherwise
-auto build_device_info_from_hint(void* hint) -> std::optional<DeviceInfo>
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    char* name = snd_device_name_get_hint(hint, "NAME");
-    char* desc = snd_device_name_get_hint(hint, "DESC");
-    char* ioid = snd_device_name_get_hint(hint, "IOID");
+    // Frames of the period still to transfer after @p frames_done frames
+    auto remaining(snd_pcm_uframes_t frames_done) const noexcept -> snd_pcm_uframes_t { return period_size - frames_done; }
+};
 
-    auto cleanup = [&]() {
-        free(name);
-        free(desc);
-        free(ioid);
-    };
+// The strings ALSA holds for one device hint. Each is nullptr or a C string
+// that free_hint_strings() releases
+struct HintStrings
+{
+    char* name;  // Device name, used as the uid
+    char* desc;  // Description, possibly on several lines
+    char* ioid;  // "Input" or "Output"; nullptr when the device does both
+};
 
-    if ((name == nullptr) || (std::string_view(name) == "null")) {
-        cleanup();
+// Fetch the name, description and direction strings of a device hint
+auto get_hint_strings(void* hint) -> HintStrings
+{
+    char* const name = snd_device_name_get_hint(hint, "NAME");
+    char* const desc = snd_device_name_get_hint(hint, "DESC");
+    char* const ioid = snd_device_name_get_hint(hint, "IOID");
+    return HintStrings{.name = name, .desc = desc, .ioid = ioid};
+}
+
+// Release the strings of a device hint
+void free_hint_strings(HintStrings const& strings)
+{
+    free(strings.name);
+    free(strings.desc);
+    free(strings.ioid);
+}
+
+// The display name of a device hint: its description on one line, or its
+// name when it has no description. The hint must have a name.
+auto hint_display_name(HintStrings const& strings) -> std::string
+{
+    if (strings.desc == nullptr) {
+        return strings.name;
+    }
+    std::string desc_str(strings.desc);
+    std::replace(desc_str.begin(), desc_str.end(), '\n', ' ');
+    return desc_str;
+}
+
+// The name fields of a device hint as a DeviceInfo: uid, display name, and
+// whether it is the "default" device. The hint must have a name.
+auto hint_identity(HintStrings const& strings) -> DeviceInfo
+{
+    DeviceInfo info;
+    info.uid = strings.name;
+    info.name = hint_display_name(strings);
+    info.is_default_input = (info.uid == "default");
+    info.is_default_output = (info.uid == "default");
+    return info;
+}
+
+// Probe the directions a device hint allows: the channel count of each, and
+// the sample rates of the input side when there is one, else of the output side
+void probe_hint_directions(DeviceInfo& info, HintStrings const& strings)
+{
+    bool const is_input = (strings.ioid == nullptr) || (std::string_view(strings.ioid) == "Input");
+    bool const is_output = (strings.ioid == nullptr) || (std::string_view(strings.ioid) == "Output");
+
+    info.max_input_channels = is_input ? get_max_channels(strings.name, SND_PCM_STREAM_CAPTURE) : 0;
+    info.max_output_channels = is_output ? get_max_channels(strings.name, SND_PCM_STREAM_PLAYBACK) : 0;
+
+    if (is_input) {
+        info.supported_sample_rates = probe_sample_rates(strings.name, SND_PCM_STREAM_CAPTURE);
+    } else if (is_output) {
+        info.supported_sample_rates = probe_sample_rates(strings.name, SND_PCM_STREAM_PLAYBACK);
+    }
+}
+
+// The DeviceInfo of a device hint. nullopt when the hint has no name, is the
+// "null" device, or has no channels in either direction
+auto device_info_from_hint_strings(HintStrings const& strings) -> std::optional<DeviceInfo>
+{
+    if ((strings.name == nullptr) || (std::string_view(strings.name) == "null")) {
         return std::nullopt;
     }
 
-    DeviceInfo info;
-    info.uid = name;
-    std::string_view const name_view(name);
-
-    if (desc != nullptr) {
-        std::string desc_str(desc);
-        std::replace(desc_str.begin(), desc_str.end(), '\n', ' ');
-        info.name = desc_str;
-    } else {
-        info.name = name;
-    }
-
-    bool const is_input = (ioid == nullptr) || (std::string_view(ioid) == "Input");
-    bool const is_output = (ioid == nullptr) || (std::string_view(ioid) == "Output");
-
-    info.max_input_channels = is_input ? get_max_channels(name, SND_PCM_STREAM_CAPTURE) : 0;
-    info.max_output_channels = is_output ? get_max_channels(name, SND_PCM_STREAM_PLAYBACK) : 0;
-
-    if (is_input) {
-        info.supported_sample_rates = probe_sample_rates(name, SND_PCM_STREAM_CAPTURE);
-    } else if (is_output) {
-        info.supported_sample_rates = probe_sample_rates(name, SND_PCM_STREAM_PLAYBACK);
-    }
-
-    info.is_default_input = (name_view == "default");
-    info.is_default_output = (name_view == "default");
-
-    cleanup();
+    DeviceInfo info = hint_identity(strings);
+    probe_hint_directions(info, strings);
 
     if ((info.max_input_channels == 0) && (info.max_output_channels == 0)) {
         return std::nullopt;
@@ -509,8 +550,50 @@ auto build_device_info_from_hint(void* hint) -> std::optional<DeviceInfo>
     return info;
 }
 
-auto DeviceManagerLinux::enumerate_devices_impl() -> std::vector<DeviceInfo>
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+// The channel count to assume for an ALSA device name that the hints do not
+// list, in one direction: what the probe reports, or 2 when it reports none
+auto unlisted_device_channels(std::string const& name, snd_pcm_stream_t stream) -> uint32_t
+{
+    uint32_t const probed = get_max_channels(name, stream);
+    return (probed == 0) ? 2 : probed;
+}
+
+// A DeviceInfo for an ALSA device name that the hints do not list, for one
+// direction. It is never a default device
+auto unlisted_device_info(std::string_view identifier, bool is_input) -> DeviceInfo
+{
+    std::string const name{identifier};
+    return DeviceInfo{
+        .name = name,
+        .uid = name,
+        .max_input_channels = is_input ? unlisted_device_channels(name, SND_PCM_STREAM_CAPTURE) : 0,
+        .max_output_channels = is_input ? 0 : unlisted_device_channels(name, SND_PCM_STREAM_PLAYBACK),
+        .supported_sample_rates = {},
+        .is_default_input = false,
+        .is_default_output = false,
+    };
+}
+
+}  // namespace
+
+// DeviceManagerLinux Implementation
+
+/// Build a DeviceInfo from an ALSA device hint
+/// @return DeviceInfo if the hint is valid and has channels, nullopt otherwise
+auto build_device_info_from_hint(void* hint) -> std::optional<DeviceInfo>
+{
+    HintStrings const strings = get_hint_strings(hint);
+    auto info = device_info_from_hint_strings(strings);
+    free_hint_strings(strings);
+    return info;
+}
+
+namespace {
+
+// The devices that ALSA's "pcm" hints name, in hint order. Empty when the
+// hints cannot be read
+auto devices_from_pcm_hints() -> std::vector<DeviceInfo>
+{
     std::vector<DeviceInfo> result;
     void** hints = nullptr;
 
@@ -526,13 +609,28 @@ auto DeviceManagerLinux::enumerate_devices_impl() -> std::vector<DeviceInfo>
     }
 
     snd_device_name_free_hint(hints);
+    return result;
+}
+
+// Move the device whose uid is "default" to the front, keeping the order of
+// the others
+void move_default_device_first(std::vector<DeviceInfo>& devices)
+{
+    auto default_it = std::find_if(devices.begin(), devices.end(), [](DeviceInfo const& d) { return d.uid == "default"; });
+
+    if ((default_it != devices.end()) && (default_it != devices.begin())) {
+        std::rotate(devices.begin(), default_it, default_it + 1);
+    }
+}
+
+}  // namespace
+
+auto DeviceManagerLinux::enumerate_devices_impl() -> std::vector<DeviceInfo>
+{
+    std::vector<DeviceInfo> result = devices_from_pcm_hints();
 
     // Ensure "default" appears first if present
-    auto default_it = std::find_if(result.begin(), result.end(), [](DeviceInfo const& d) { return d.uid == "default"; });
-
-    if ((default_it != result.end()) && (default_it != result.begin())) {
-        std::rotate(result.begin(), default_it, default_it + 1);
-    }
+    move_default_device_first(result);
 
     return result;
 }
@@ -609,25 +707,9 @@ auto DeviceManagerLinux::find_device_impl(std::string_view identifier, bool is_i
 
     // Not found in enumerated devices — treat identifier as a raw ALSA device name
     // This supports plughw:, hw:, and other ALSA device strings not in the hints list
-    if ((identifier.find(':') != std::string_view::npos) ||
-        (identifier.find("hw") !=
-         std::string_view::npos)) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-        std::string const name{identifier};
-        DeviceInfo info;
-        info.uid = name;
-        info.name = name;
-        info.max_input_channels = is_input ? get_max_channels(name, SND_PCM_STREAM_CAPTURE) : 0;
-        info.max_output_channels = is_input ? 0 : get_max_channels(name, SND_PCM_STREAM_PLAYBACK);
-        // If probing failed, use a reasonable default
-        if (is_input && (info.max_input_channels == 0)) {
-            info.max_input_channels = 2;
-        }
-        if ((!is_input) && (info.max_output_channels == 0)) {
-            info.max_output_channels = 2;
-        }
-        info.is_default_input = false;
-        info.is_default_output = false;
-        return info;
+    if ((identifier.find(':') != std::string_view::npos) || (identifier.find("hw") != std::string_view::npos)) {
+        // If probing fails, a reasonable default channel count is used
+        return unlisted_device_info(identifier, is_input);
     }
 
     return std::nullopt;
@@ -896,16 +978,15 @@ struct OutputStreamLinux::Impl : StreamImplLinuxBase
     bool audio_loop_write(snd_pcm_uframes_t period_size, void* write_buffer, size_t bytes_per_frame)
     {
         snd_pcm_sframes_t frames_written_total = 0;
-        uint8_t* const buffer_base = static_cast<uint8_t*>(write_buffer);
+        PeriodBuffer const period{
+            .base = static_cast<uint8_t*>(write_buffer), .bytes_per_frame = bytes_per_frame, .period_size = period_size};
 
-        while ((frames_written_total < static_cast<snd_pcm_sframes_t>(period_size)) &&
-               audio_loop_is_running()) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+        while ((frames_written_total < static_cast<snd_pcm_sframes_t>(period_size)) && audio_loop_is_running()) {
             // Compute frame offset from base (makes frame vs byte semantics clear)
             snd_pcm_uframes_t const frames_offset = static_cast<snd_pcm_uframes_t>(frames_written_total);
-            void* const write_ptr = buffer_base + (frames_offset * bytes_per_frame);
-            snd_pcm_uframes_t const remaining = period_size - frames_offset;
 
-            snd_pcm_sframes_t const frames_written = snd_pcm_writei(pcm_handle.handle, write_ptr, remaining);
+            snd_pcm_sframes_t const frames_written =
+                snd_pcm_writei(pcm_handle.handle, period.at(frames_offset), period.remaining(frames_offset));
 
             if (frames_written < 0) {
                 if (!handle_write_error(static_cast<int>(frames_written))) {
@@ -927,25 +1008,22 @@ struct OutputStreamLinux::Impl : StreamImplLinuxBase
     // These functions take snd_pcm_t* as a parameter so ownership can remain
     // with the caller's RAII guard until initialization is complete.
 
-    // Configure and apply ALSA hardware parameters
-    // Configure and apply ALSA software parameters for playback
-    statusbar::Status configure_sw_params_playback(snd_pcm_t* pcm, unsigned int actual_periods) const
-    {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-        snd_pcm_sw_params_t* sw_params = nullptr;
-        snd_pcm_sw_params_alloca(&sw_params);
-
-        int err = snd_pcm_sw_params_current(pcm, sw_params);
-        if (err < 0) {
-            return failure(AudioError::InitializationFailed);
-        }
-
-        // Start playback threshold depends on thread priority
-        snd_pcm_uframes_t start_threshold = negotiated_period_frames;
+    // Frames that must be queued before playback starts. Depends on thread
+    // priority: one period, or two at normal priority when the buffer holds
+    // at least two
+    snd_pcm_uframes_t playback_start_threshold(unsigned int actual_periods) const
+    {
         if ((config.thread_priority == ThreadPriority::Normal) && (actual_periods >= 2)) {
-            start_threshold = negotiated_period_frames * 2;
+            return negotiated_period_frames * 2;
         }
-        err = snd_pcm_sw_params_set_start_threshold(pcm, sw_params, start_threshold);
-        if (err < 0) {
+        return negotiated_period_frames;
+    }
+
+    // Set the playback thresholds in @p sw_params. Only the start threshold
+    // can fail the configuration; the results of the others are not checked
+    statusbar::Status set_playback_thresholds(snd_pcm_t* pcm, snd_pcm_sw_params_t* sw_params, unsigned int actual_periods) const
+    {
+        if (snd_pcm_sw_params_set_start_threshold(pcm, sw_params, playback_start_threshold(actual_periods)) < 0) {
             return failure(AudioError::InitializationFailed);
         }
 
@@ -961,8 +1039,25 @@ struct OutputStreamLinux::Impl : StreamImplLinuxBase
         // Silence size: fill entire buffer with silence when threshold is reached
         snd_pcm_sw_params_set_silence_size(pcm, sw_params, negotiated_buffer_frames);
 
-        err = snd_pcm_sw_params(pcm, sw_params);
-        if (err < 0) {
+        return success();
+    }
+
+    // Configure and apply ALSA hardware parameters
+    // Configure and apply ALSA software parameters for playback
+    statusbar::Status configure_sw_params_playback(snd_pcm_t* pcm, unsigned int actual_periods) const
+    {
+        snd_pcm_sw_params_t* sw_params = nullptr;
+        snd_pcm_sw_params_alloca(&sw_params);
+
+        if (snd_pcm_sw_params_current(pcm, sw_params) < 0) {
+            return failure(AudioError::InitializationFailed);
+        }
+
+        if (auto status = set_playback_thresholds(pcm, sw_params, actual_periods); !status) {
+            return status;
+        }
+
+        if (snd_pcm_sw_params(pcm, sw_params) < 0) {
             return failure(AudioError::InitializationFailed);
         }
 
@@ -1280,32 +1375,35 @@ struct InputStreamLinux::Impl : StreamImplLinuxBase
         return true;
     }
 
+    // Handle a read that returned no frames: an ALSA error (negative) or no
+    // data available yet (zero)
+    // Returns true if should retry, false if should stop
+    bool handle_unproductive_read(snd_pcm_sframes_t frames_read, int& timeout_count)
+    {
+        if (frames_read < 0) {
+            return handle_read_error(static_cast<int>(frames_read));
+        }
+        return handle_zero_frames_read(timeout_count);
+    }
+
     // Read one full period from ALSA, handling errors and partial reads
     // Returns true on success, false if audio should stop
     bool audio_loop_read(uint32_t period_size, void* read_buffer, size_t bytes_per_frame, int& timeout_count)
     {
         snd_pcm_sframes_t frames_read_total = 0;
-        uint8_t* const buffer_base = static_cast<uint8_t*>(read_buffer);
+        PeriodBuffer const period{
+            .base = static_cast<uint8_t*>(read_buffer), .bytes_per_frame = bytes_per_frame, .period_size = period_size};
 
-        while ((frames_read_total < static_cast<snd_pcm_sframes_t>(period_size)) &&
-               audio_loop_is_running()) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+        while ((frames_read_total < static_cast<snd_pcm_sframes_t>(period_size)) && audio_loop_is_running()) {
             // Compute frame offset from base (makes frame vs byte semantics clear)
             snd_pcm_uframes_t const frames_offset = static_cast<snd_pcm_uframes_t>(frames_read_total);
-            void* const read_ptr = buffer_base + (frames_offset * bytes_per_frame);
-            snd_pcm_uframes_t const remaining = period_size - frames_offset;
 
-            snd_pcm_sframes_t const frames_read = snd_pcm_readi(pcm_handle.handle, read_ptr, remaining);
+            snd_pcm_sframes_t const frames_read =
+                snd_pcm_readi(pcm_handle.handle, period.at(frames_offset), period.remaining(frames_offset));
 
-            if (frames_read < 0) {
-                if (!handle_read_error(static_cast<int>(frames_read))) {
-                    return false;  // Recovery failed - stop audio
-                }
-                continue;  // Retry after recovery
-            }
-
-            if (frames_read == 0) {
-                if (!handle_zero_frames_read(timeout_count)) {
-                    return false;  // Should stop
+            if (frames_read <= 0) {
+                if (!handle_unproductive_read(frames_read, timeout_count)) {
+                    return false;  // Recovery failed or stop requested - stop audio
                 }
                 continue;  // Retry read
             }
