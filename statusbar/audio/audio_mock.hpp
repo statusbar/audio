@@ -336,6 +336,16 @@ class MockInputStream : public InputStream
 
     void fill_input_buffers(std::vector<float*>& in_ptrs, std::vector<float>& scratch, uint32_t frames);
     auto invoke_input_callback(std::vector<float*>& in_ptrs, uint32_t frames) -> bool;
+
+    /// The configured sample rate in hertz
+    [[nodiscard]] auto sample_rate_hz() const noexcept -> double;
+
+    /// Simulate one callback: fill the input, call the callback and count
+    /// it. False when the callback limit is reached or the callback fails.
+    auto simulate_callback(std::vector<float*>& in_ptrs, std::vector<float>& scratch, uint32_t frames) -> bool;
+
+    /// Move the input position on and count the callback and its frames
+    void advance_after_callback(uint32_t frames);
 };
 
 // Mock Stream Factory

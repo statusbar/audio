@@ -283,6 +283,55 @@ int run_record(Config const& cfg)
 // Play mode
 // ---------------------------------------------------------------------------
 
+/// The channel counts play mode works between
+struct PlayChannels
+{
+    uint32_t file;    ///< Channels in the file
+    uint32_t output;  ///< Channels the output device is given
+};
+
+/// Zero each output buffer from frame n on. Runs in the audio callback.
+void zero_from(std::span<OutputAudioBuffer<float> const> buffers, size_t n)
+{
+    for (uint32_t c = 0; c < buffers.size(); ++c) {
+        auto out = buffers[c].sample;
+        for (size_t i = n; i < out.size(); ++i) {
+            out[i] = 0.0f;
+        }
+    }
+}
+
+/// Copy the first n frames of channel 0 to each output channel the file has
+/// no channel for. Runs in the audio callback.
+void duplicate_first_channel(std::span<OutputAudioBuffer<float> const> buffers, PlayChannels channels, size_t n)
+{
+    auto ch0 = buffers[0].sample;
+    for (uint32_t c = channels.file; (c < channels.output) && (c < buffers.size()); ++c) {
+        auto out = buffers[c].sample;
+        for (size_t i = 0; i < n; ++i) {
+            out[i] = ch0[i];
+        }
+    }
+}
+
+/// Fill the output buffers from the ring. Runs in the audio callback.
+/// @return Frames popped from the ring
+auto fill_output_from_ring(AudioRing<float>& ring, std::span<OutputAudioBuffer<float> const> buffers, PlayChannels channels)
+    -> size_t
+{
+    // Pop file channels from ring
+    size_t const n = ring.pop(buffers);
+
+    // Zero remaining frames (underrun or end of file)
+    zero_from(buffers, n);
+
+    // If file has fewer channels than output, duplicate ch0 to remaining
+    if ((channels.file < channels.output) && (n > 0)) {
+        duplicate_first_channel(buffers, channels, n);
+    }
+    return n;
+}
+
 int run_play(Config const& cfg)
 {  // NOLINT(statusbar-block-statements) a long block that waits for a split
     auto out_dev = DeviceManager::find_device(cfg.device, false);
@@ -343,38 +392,14 @@ int run_play(Config const& cfg)
     std::atomic<uint64_t> audio_frames{0};
     std::atomic<bool> playback_done{false};
 
-    auto callback =
-        [&ring, &audio_frames, &playback_done, out_channels, file_channels = cfg.channels](AudioCallbackParamsFloat const& params)
-        -> statusbar::Status {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+    auto callback = [&ring, &audio_frames, &playback_done, channels = PlayChannels{.file = cfg.channels, .output = out_channels}](
+                        AudioCallbackParamsFloat const& params) -> statusbar::Status {
         if (params.output_buffers.empty()) {
             return statusbar::success();
         }
 
-        size_t const frames = params.output_buffers[0].sample.size();
-
-        // Pop file channels from ring
-        size_t n = ring.pop(params.output_buffers);
-
-        // Zero remaining frames (underrun or end of file)
-        for (uint32_t c = 0; c < params.output_buffers.size(); ++c) {
-            auto out = params.output_buffers[c].sample;
-            for (size_t i = n; i < out.size(); ++i) {
-                out[i] = 0.0f;
-            }
-        }
-
-        // If file has fewer channels than output, duplicate ch0 to remaining
-        if ((file_channels < out_channels) && (n > 0)) {
-            auto ch0 = params.output_buffers[0].sample;
-            for (uint32_t c = file_channels; (c < out_channels) && (c < params.output_buffers.size()); ++c) {
-                auto out = params.output_buffers[c].sample;
-                for (size_t i = 0; i < n; ++i) {
-                    out[i] = ch0[i];
-                }
-            }
-        }
-
-        audio_frames.fetch_add(frames, std::memory_order_relaxed);
+        size_t const n = fill_output_from_ring(ring, params.output_buffers, channels);
+        audio_frames.fetch_add(params.output_buffers[0].sample.size(), std::memory_order_relaxed);
 
         if ((n == 0) && playback_done.load(std::memory_order_relaxed)) {
             g_running.store(false, std::memory_order_relaxed);
@@ -731,48 +756,57 @@ int run_passthrough(Config const& cfg)
     return 0;
 }
 
-}  // namespace
-
-// ---------------------------------------------------------------------------
-// Main
-// ---------------------------------------------------------------------------
-
-int main(int argc, char* argv[])
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    Config cfg;
-    auto specs = build_arg_specs(cfg);
-    auto cli_result = statusbar::config::parse_cli_args(argc, argv, specs, print_usage, "statusbar-audio-tool");
-    if (!cli_result) {
-        return statusbar::config::handled_builtin_command(cli_result) ? 0 : 1;
-    }
-
+/// Stop the tool on Ctrl-C
+void install_interrupt_handler()
+{
     struct sigaction sa{};
     sa.sa_handler = signal_handler;
     sigemptyset(&sa.sa_mask);
     sa.sa_flags = 0;  // no SA_RESTART
     sigaction(SIGINT, &sa, nullptr);
+}
 
-    // Show relevant devices
-    auto devices = DeviceManager::enumerate_devices();
-    bool const show_input = ((cfg.mode == "record") || (cfg.mode == "passthrough"));
-    bool const show_output = ((cfg.mode == "play") || (cfg.mode == "passthrough"));
-    if (show_input) {
-        std::println("Available input devices:");
-        for (auto const& d : devices) {
-            if (d.max_input_channels > 0) {
-                std::println("  [{}] {} ({} ch{})", d.uid, d.name, d.max_input_channels, d.is_default_input ? " *default*" : "");
-            }
+/// List the devices that have input channels
+void print_input_devices(std::vector<DeviceInfo> const& devices)
+{
+    std::println("Available input devices:");
+    for (auto const& d : devices) {
+        if (d.max_input_channels > 0) {
+            std::println("  [{}] {} ({} ch{})", d.uid, d.name, d.max_input_channels, d.is_default_input ? " *default*" : "");
         }
+    }
+}
+
+/// List the devices that have output channels
+void print_output_devices(std::vector<DeviceInfo> const& devices)
+{
+    std::println("Available output devices:");
+    for (auto const& d : devices) {
+        if (d.max_output_channels > 0) {
+            std::println("  [{}] {} ({} ch{})", d.uid, d.name, d.max_output_channels, d.is_default_output ? " *default*" : "");
+        }
+    }
+}
+
+/// Show relevant devices
+void print_relevant_devices(std::string const& mode)
+{
+    auto devices = DeviceManager::enumerate_devices();
+    bool const show_input = ((mode == "record") || (mode == "passthrough"));
+    bool const show_output = ((mode == "play") || (mode == "passthrough"));
+    if (show_input) {
+        print_input_devices(devices);
     }
     if (show_output) {
-        std::println("Available output devices:");
-        for (auto const& d : devices) {
-            if (d.max_output_channels > 0) {
-                std::println("  [{}] {} ({} ch{})", d.uid, d.name, d.max_output_channels, d.is_default_output ? " *default*" : "");
-            }
-        }
+        print_output_devices(devices);
     }
     std::println("");
+}
+
+/// Show the devices the mode uses, then run the mode
+int show_devices_and_run(Config const& cfg)
+{
+    print_relevant_devices(cfg.mode);
 
     if (cfg.mode == "record") {
         return run_record(cfg);
@@ -781,4 +815,23 @@ int main(int argc, char* argv[])
         return run_passthrough(cfg);
     }
     return run_play(cfg);
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
+
+int main(int argc, char* argv[])
+{
+    Config cfg;
+    auto specs = build_arg_specs(cfg);
+    auto cli_result = statusbar::config::parse_cli_args(argc, argv, specs, print_usage, "statusbar-audio-tool");
+    if (!cli_result) {
+        return statusbar::config::handled_builtin_command(cli_result) ? 0 : 1;
+    }
+
+    install_interrupt_handler();
+    return show_devices_and_run(cfg);
 }

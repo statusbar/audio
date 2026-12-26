@@ -380,8 +380,13 @@ void MockInputStream::stop()
     callback_ = nullptr;
 }
 
+auto MockInputStream::sample_rate_hz() const noexcept -> double
+{
+    return static_cast<double>(static_cast<uint32_t>(config_.sample_rate));
+}
+
 auto MockInputStream::simulation_loop() -> void
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+{
     uint32_t const frames_per_callback = mock_config_.callback_frames > 0 ? mock_config_.callback_frames : config_.buffer_frames;
 
     // Allocate scratch buffers
@@ -391,34 +396,44 @@ auto MockInputStream::simulation_loop() -> void
     // Pre-allocate callback input buffer structs
     callback_input_buffers_.resize(config_.channels);
 
-    double const sample_rate = static_cast<double>(static_cast<uint32_t>(config_.sample_rate));
-    auto callback_interval = std::chrono::microseconds(static_cast<long long>(frames_per_callback / sample_rate * 1000000.0));
+    auto callback_interval = std::chrono::microseconds(static_cast<long long>(frames_per_callback / sample_rate_hz() * 1000000.0));
 
-    while (running_) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-        if ((mock_config_.max_callbacks > 0) && (callback_count_ >= mock_config_.max_callbacks)) {
+    while (running_) {
+        if (!simulate_callback(in_ptrs, scratch, frames_per_callback)) {
             running_ = false;
             break;
         }
-
-        fill_input_buffers(in_ptrs, scratch, frames_per_callback);
-
-        if (!invoke_input_callback(in_ptrs, frames_per_callback)) {
-            running_ = false;
-            break;
-        }
-
-        if ((!input_buffers_.empty()) && (!input_buffers_[0].empty())) {
-            input_position_ = (input_position_ + frames_per_callback) % input_buffers_[0].size();
-        }
-
-        ++callback_count_;
-        total_frames_ += frames_per_callback;
-        stream_time_.publish(static_cast<double>(total_frames_) / sample_rate);
 
         if (mock_config_.simulate_latency) {
             std::this_thread::sleep_for(callback_interval);
         }
     }
+}
+
+auto MockInputStream::simulate_callback(std::vector<float*>& in_ptrs, std::vector<float>& scratch, uint32_t frames) -> bool
+{
+    if ((mock_config_.max_callbacks > 0) && (callback_count_ >= mock_config_.max_callbacks)) {
+        return false;
+    }
+
+    fill_input_buffers(in_ptrs, scratch, frames);
+
+    if (!invoke_input_callback(in_ptrs, frames)) {
+        return false;
+    }
+    advance_after_callback(frames);
+    return true;
+}
+
+void MockInputStream::advance_after_callback(uint32_t frames)
+{
+    if ((!input_buffers_.empty()) && (!input_buffers_[0].empty())) {
+        input_position_ = (input_position_ + frames) % input_buffers_[0].size();
+    }
+
+    ++callback_count_;
+    total_frames_ += frames;
+    stream_time_.publish(static_cast<double>(total_frames_) / sample_rate_hz());
 }
 
 void MockInputStream::fill_input_buffers(std::vector<float*>& in_ptrs, std::vector<float>& scratch, uint32_t frames)
