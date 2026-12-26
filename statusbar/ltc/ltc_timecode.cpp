@@ -57,8 +57,11 @@ auto frame_rate_name(FrameRate rate) -> std::string
     return "Unknown";
 }
 
-auto parse_frame_rate(std::string_view str) noexcept -> std::optional<FrameRate>
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+namespace {
+
+/// The film or PAL frame rate a string names: 23.976, 24 or 25
+[[nodiscard]] auto parse_film_or_pal_frame_rate(std::string_view str) noexcept -> std::optional<FrameRate>
+{
     if (str == "23.976") {
         return FrameRate::Rate_23_976;
     }
@@ -68,6 +71,12 @@ auto parse_frame_rate(std::string_view str) noexcept -> std::optional<FrameRate>
     if (str == "25") {
         return FrameRate::Rate_25;
     }
+    return std::nullopt;
+}
+
+/// The NTSC frame rate a string names: 29.97 or 30, drop frame or not
+[[nodiscard]] auto parse_ntsc_frame_rate(std::string_view str) noexcept -> std::optional<FrameRate>
+{
     if ((str == "29.97df") || (str == "29.97DF")) {
         return FrameRate::Rate_29_97_DF;
     }
@@ -83,48 +92,74 @@ auto parse_frame_rate(std::string_view str) noexcept -> std::optional<FrameRate>
     return std::nullopt;
 }
 
+/// Check if a character may stand before a timecode's frames field
+[[nodiscard]] constexpr auto is_valid_separator(char c) noexcept -> bool
+{
+    return (c == ':') || (c == ';');
+}
+
+/// The number two ASCII digits at a position spell, parsed by hand to avoid
+/// exceptions; nothing when the string ends first or either is not a digit
+[[nodiscard]] auto parse_two_digits(std::string_view const s, size_t const pos) noexcept -> std::optional<uint8_t>
+{
+    if ((pos + 2) > s.length()) {
+        return std::nullopt;
+    }
+    char const c1 = s[pos];
+    char const c2 = s[pos + 1];
+    if (!are_two_ascii_digits(c1, c2)) {
+        return std::nullopt;
+    }
+    return static_cast<uint8_t>(((c1 - '0') * 10) + (c2 - '0'));
+}
+
+/// The four two-digit fields of an HH:MM:SS:FF string, each one empty when
+/// its two characters are not digits
+struct TimecodeFields
+{
+    std::optional<uint8_t> hours;
+    std::optional<uint8_t> minutes;
+    std::optional<uint8_t> seconds;
+    std::optional<uint8_t> frames;
+};
+
+/// Read the four fields of an HH:MM:SS:FF string of the right length
+[[nodiscard]] auto parse_timecode_fields(std::string_view str) noexcept -> TimecodeFields
+{
+    return TimecodeFields{
+        .hours = parse_two_digits(str, 0),
+        .minutes = parse_two_digits(str, 3),
+        .seconds = parse_two_digits(str, 6),
+        .frames = parse_two_digits(str, 9)};
+}
+
+}  // namespace
+
+auto parse_frame_rate(std::string_view str) noexcept -> std::optional<FrameRate>
+{
+    auto const film_or_pal = parse_film_or_pal_frame_rate(str);
+    if (film_or_pal.has_value()) {
+        return film_or_pal;
+    }
+    return parse_ntsc_frame_rate(str);
+}
+
 auto Timecode::from_string(std::string_view str, FrameRate frame_rate) noexcept -> std::optional<Timecode>
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+{
     // Parse HH:MM:SS:FF or HH:MM:SS;FF format
     if (str.length() != 11) {
         return std::nullopt;
     }
-
-    auto const is_valid_separator = [](char c) noexcept { return (c == ':') || (c == ';'); };
     char const sep = str[8];
     if ((str[2] != ':') || (str[5] != ':') || (!is_valid_separator(sep))) {
         return std::nullopt;
     }
-
-    // Parse each component - manual parsing to avoid exceptions
-    auto parse_two_digits = [](std::string_view const s, size_t const pos) -> std::optional<uint8_t> {
-        if ((pos + 2) > s.length()) {
-            return std::nullopt;
-        }
-        char const c1 = s[pos];
-        char const c2 = s[pos + 1];
-        if (!are_two_ascii_digits(c1, c2)) {
-            return std::nullopt;
-        }
-        return static_cast<uint8_t>(((c1 - '0') * 10) + (c2 - '0'));
-    };
-
-    auto const h = parse_two_digits(str, 0);
-    auto const m = parse_two_digits(str, 3);
-    auto const s = parse_two_digits(str, 6);
-    auto const f = parse_two_digits(str, 9);
-    if ((!h.has_value()) || (!m.has_value()) || (!s.has_value()) || (!f.has_value())) {
+    auto const f = parse_timecode_fields(str);
+    if ((!f.hours.has_value()) || (!f.minutes.has_value()) || (!f.seconds.has_value()) || (!f.frames.has_value())) {
         return std::nullopt;
     }
-
-    Timecode tc;
-    tc.hours = *h;
-    tc.minutes = *m;
-    tc.seconds = *s;
-    tc.frames = *f;
-    tc.rate = frame_rate;
-
-    return tc;  // Caller should validate with is_valid() if needed
+    // Caller should validate with is_valid() if needed
+    return Timecode{.hours = *f.hours, .minutes = *f.minutes, .seconds = *f.seconds, .frames = *f.frames, .rate = frame_rate};
 }
 
 auto Timecode::from_realtime(FrameRate frame_rate, std::tm const& local_time, int32_t millis, int32_t offset_seconds) noexcept

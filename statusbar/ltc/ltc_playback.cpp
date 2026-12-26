@@ -28,43 +28,70 @@ namespace statusbar::ltc {
 // Free function implementations
 //
 
+namespace {
+
+/// Check if a character of a time offset is an ASCII digit
+[[nodiscard]] constexpr auto is_offset_digit(char c) noexcept -> bool
+{
+    return (c >= '0') && (c <= '9');
+}
+
+/// The number two ASCII digits at a position of a time offset spell;
+/// nothing when the string ends first or either is not a digit
+[[nodiscard]] auto parse_offset_field(std::string_view s, size_t pos) noexcept -> std::optional<int32_t>
+{
+    if ((pos + 2) > s.length()) {
+        return std::nullopt;
+    }
+    char const c1 = s[pos];
+    char const c2 = s[pos + 1];
+    if ((!is_offset_digit(c1)) || (!is_offset_digit(c2))) {
+        return std::nullopt;
+    }
+    return ((c1 - '0') * 10) + (c2 - '0');
+}
+
+/// The three two-digit fields of an HH:MM:SS string, each one empty when
+/// its two characters are not digits
+struct TimeOffsetFields
+{
+    std::optional<int32_t> hours;
+    std::optional<int32_t> minutes;
+    std::optional<int32_t> seconds;
+};
+
+/// Read the three fields of an HH:MM:SS string of the right length
+[[nodiscard]] auto parse_offset_fields(std::string_view str) noexcept -> TimeOffsetFields
+{
+    return TimeOffsetFields{
+        .hours = parse_offset_field(str, 0), .minutes = parse_offset_field(str, 3), .seconds = parse_offset_field(str, 6)};
+}
+
+/// Check if hours, minutes and seconds name a time of day
+[[nodiscard]] constexpr auto is_valid_hms(int32_t hh, int32_t mm, int32_t ss) noexcept -> bool
+{
+    return (hh <= 23) && (mm <= 59) && (ss <= 59);
+}
+
+}  // namespace
+
 auto parse_time_offset(std::string_view str) noexcept -> std::optional<int32_t>
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+{
     // Expected format: HH:MM:SS (8 characters)
     if (str.length() != 8) {
         return std::nullopt;
     }
-
     if ((str[2] != ':') || (str[5] != ':')) {
         return std::nullopt;
     }
-
-    auto is_ascii_digit = [](char c) -> bool { return (c >= '0') && (c <= '9'); };
-    auto parse_two_digits = [&is_ascii_digit](std::string_view s, size_t pos) -> std::optional<int32_t> {
-        if ((pos + 2) > s.length()) {
-            return std::nullopt;
-        }
-        char const c1 = s[pos];
-        char const c2 = s[pos + 1];
-        if ((!is_ascii_digit(c1)) || (!is_ascii_digit(c2))) {
-            return std::nullopt;
-        }
-        return ((c1 - '0') * 10) + (c2 - '0');
-    };
-
-    auto const h = parse_two_digits(str, 0);
-    auto const m = parse_two_digits(str, 3);
-    auto const s = parse_two_digits(str, 6);
-    if ((!h.has_value()) || (!m.has_value()) || (!s.has_value())) {
+    auto const f = parse_offset_fields(str);
+    if ((!f.hours.has_value()) || (!f.minutes.has_value()) || (!f.seconds.has_value())) {
         return std::nullopt;
     }
-
-    auto const is_valid_hms = [](int32_t hh, int32_t mm, int32_t ss) { return (hh <= 23) && (mm <= 59) && (ss <= 59); };
-    if (!is_valid_hms(*h, *m, *s)) {
+    if (!is_valid_hms(*f.hours, *f.minutes, *f.seconds)) {
         return std::nullopt;
     }
-
-    return (*h * 3600) + (*m * 60) + *s;
+    return (*f.hours * 3600) + (*f.minutes * 60) + *f.seconds;
 }
 
 auto local_time_info_at(std::chrono::system_clock::time_point const now) noexcept -> LocalTimeInfo

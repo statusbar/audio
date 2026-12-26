@@ -371,17 +371,10 @@ GenerationInfo calculate_generation_info(Config const& config, statusbar::ltc::G
     return info;
 }
 
-/// Validate configuration and parse derived values
-/// @param config Configuration to validate
-/// @param result Output for parsed/validated values
+/// Validate the options that only make sense with the realtime clock
 /// @return true if valid, false if validation failed (error already printed)
-bool validate_config(Config& config, ValidationResult& result)
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    // Set default output filename based on format if not specified
-    if (config.output_file.empty()) {
-        config.output_file = (config.format == OutputFormat::Wav16) ? "ltc_output.wav" : "ltc_output.raw";
-    }
-
+bool validate_clock_options(Config const& config)
+{
     // Validate realtime clock mode
     if (config.use_realtime_clock && (!config.play_audio)) {
         std::println(stderr, "Error: --realtime-clock requires --play (audio playback mode)");
@@ -394,9 +387,16 @@ bool validate_config(Config& config, ValidationResult& result)
         return false;
     }
 
-    // Parse and validate timecode
-    result.timecode = statusbar::ltc::Timecode{};
-    result.timecode.rate = config.frame_rate;
+    return true;
+}
+
+/// Parse and validate the start timecode; zero at the frame rate when none is given
+/// @param timecode Output for the parsed timecode
+/// @return true if valid, false if validation failed (error already printed)
+bool parse_start_timecode(Config const& config, statusbar::ltc::Timecode& timecode)
+{
+    timecode = statusbar::ltc::Timecode{};
+    timecode.rate = config.frame_rate;
 
     if (!config.start_timecode.empty()) {
         auto parsed = statusbar::ltc::Timecode::from_string(config.start_timecode, config.frame_rate);
@@ -404,13 +404,13 @@ bool validate_config(Config& config, ValidationResult& result)
             std::println(stderr, "Error: Invalid timecode format. Use HH:MM:SS:FF or HH:MM:SS;FF (e.g., 01:30:45:15)");
             return false;
         }
-        result.timecode = *parsed;
+        timecode = *parsed;
 
-        if (!result.timecode.is_valid()) {
+        if (!timecode.is_valid()) {
             std::println(
                 stderr,
                 "Error: Invalid timecode {} for frame rate {}",
-                result.timecode.to_string(),
+                timecode.to_string(),
                 statusbar::ltc::frame_rate_name(config.frame_rate));
             if (statusbar::ltc::is_drop_frame(config.frame_rate)) {
                 std::println(stderr, "Note: Drop frame skips frames 0-1 at non-10th minute boundaries");
@@ -419,18 +419,31 @@ bool validate_config(Config& config, ValidationResult& result)
         }
     }
 
-    // Validate sample rate
+    return true;
+}
+
+/// Validate the sample rate and turn it into the generator's type
+/// @param sample_rate Output for the generator's sample rate
+/// @return true if valid, false if validation failed (error already printed)
+bool parse_sample_rate(Config const& config, statusbar::ltc::Generator::SampleRate& sample_rate)
+{
     if (config.sample_rate == 44100) {
-        result.sample_rate = statusbar::ltc::Generator::SampleRate::Rate_44100;
+        sample_rate = statusbar::ltc::Generator::SampleRate::Rate_44100;
     } else if (config.sample_rate == 48000) {
-        result.sample_rate = statusbar::ltc::Generator::SampleRate::Rate_48000;
+        sample_rate = statusbar::ltc::Generator::SampleRate::Rate_48000;
     } else if (config.sample_rate == 96000) {
-        result.sample_rate = statusbar::ltc::Generator::SampleRate::Rate_96000;
+        sample_rate = statusbar::ltc::Generator::SampleRate::Rate_96000;
     } else {
         std::println(stderr, "Error: Invalid sample rate. Must be 44100, 48000, or 96000");
         return false;
     }
+    return true;
+}
 
+/// Validate the rise time and the duration
+/// @return true if valid, false if validation failed (error already printed)
+bool validate_rise_time_and_duration(Config const& config)
+{
     // Validate rise time
     if ((config.rise_time_us < 25.0) || (config.rise_time_us > 250.0)) {
         std::println(stderr, "Error: Rise time must be between 25 and 250 microseconds");
@@ -444,6 +457,28 @@ bool validate_config(Config& config, ValidationResult& result)
     }
 
     return true;
+}
+
+/// Validate configuration and parse derived values
+/// @param config Configuration to validate
+/// @param result Output for parsed/validated values
+/// @return true if valid, false if validation failed (error already printed)
+bool validate_config(Config& config, ValidationResult& result)
+{
+    // Set default output filename based on format if not specified
+    if (config.output_file.empty()) {
+        config.output_file = (config.format == OutputFormat::Wav16) ? "ltc_output.wav" : "ltc_output.raw";
+    }
+    if (!validate_clock_options(config)) {
+        return false;
+    }
+    if (!parse_start_timecode(config, result.timecode)) {
+        return false;
+    }
+    if (!parse_sample_rate(config, result.sample_rate)) {
+        return false;
+    }
+    return validate_rise_time_and_duration(config);
 }
 
 /// Print generation info to stdout
