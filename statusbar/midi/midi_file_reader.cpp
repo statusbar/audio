@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace statusbar::midi {
@@ -44,6 +45,35 @@ auto read_u32(std::span<uint8_t const> data, size_t& offset) -> StatusValue<uint
     return static_cast<uint32_t>(q);
 }
 
+/// Read a variable-length quantity that counts an event's body, then the
+/// body, and step past both. Reports the error and gives nothing when the
+/// quantity is malformed or the body runs past the track's end.
+auto read_event_body(std::span<uint8_t const> data, size_t& offset, size_t track_end_offset, auto const& on_error)
+    -> std::optional<std::span<uint8_t const>>
+{
+    auto const len = detail::read_vlq(data, offset);
+    if (!len.has_value()) {
+        on_error(MidiError::invalid_vlq);
+        return std::nullopt;
+    }
+    if ((offset + len.value()) > track_end_offset) {
+        on_error(MidiError::unexpected_eof);
+        return std::nullopt;
+    }
+    auto const body = data.subspan(offset, len.value());
+    offset += len.value();
+    return body;
+}
+
+/// Deliver a meta event, and after an end-of-track event the track's end.
+auto deliver_meta_event(MidiTick abs_time, int trk, MetaEvent const& ev, auto const& on_meta, auto const& on_track_end) -> void
+{
+    on_meta(abs_time, ev);
+    if (ev.type == meta::end_of_track) {
+        on_track_end(abs_time, trk);
+    }
+}
+
 // Track-event handlers. Caller has already advanced `offset` past the
 // status byte for meta / sysex; channel-message handles both fresh
 // status and running-status forms itself. Each returns true to continue
@@ -59,28 +89,17 @@ auto handle_meta_event(
     auto const& on_meta,
     auto const& on_track_end,
     auto const& on_error) -> bool
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+{
     if (offset >= track_end_offset) {
         on_error(MidiError::unexpected_eof);
         return false;
     }
     auto const meta_type = data[offset++];
-    auto const meta_len = detail::read_vlq(data, offset);
-    if (!meta_len.has_value()) {
-        on_error(MidiError::invalid_vlq);
+    auto const meta_data = read_event_body(data, offset, track_end_offset, on_error);
+    if (!meta_data.has_value()) {
         return false;
     }
-    if ((offset + meta_len.value()) > track_end_offset) {
-        on_error(MidiError::unexpected_eof);
-        return false;
-    }
-    auto const meta_data = data.subspan(offset, meta_len.value());
-    offset += meta_len.value();
-    MetaEvent const ev{.type = meta_type, .data = meta_data};
-    on_meta(abs_time, ev);
-    if (meta_type == meta::end_of_track) {
-        on_track_end(abs_time, trk);
-    }
+    deliver_meta_event(abs_time, trk, MetaEvent{.type = meta_type, .data = *meta_data}, on_meta, on_track_end);
     return true;
 }
 
@@ -92,19 +111,12 @@ auto handle_sysex_event(
     uint8_t event_byte,
     auto const& on_sysex,
     auto const& on_error) -> bool
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    auto const sysex_len = detail::read_vlq(data, offset);
-    if (!sysex_len.has_value()) {
-        on_error(MidiError::invalid_vlq);
+{
+    auto const body = read_event_body(data, offset, track_end_offset, on_error);
+    if (!body.has_value()) {
         return false;
     }
-    if ((offset + sysex_len.value()) > track_end_offset) {
-        on_error(MidiError::unexpected_eof);
-        return false;
-    }
-    SysexEvent const ev{.status = event_byte, .body = data.subspan(offset, sysex_len.value())};
-    offset += sysex_len.value();
-    on_sysex(abs_time, ev);
+    on_sysex(abs_time, SysexEvent{.status = event_byte, .body = *body});
     return true;
 }
 
@@ -122,6 +134,15 @@ auto emit_channel_message(MidiTick abs_time, uint8_t status, uint8_t d1, uint8_t
     return true;
 }
 
+/// Take the data bytes a fresh status byte announces, zero for each one it
+/// does not carry, and step past them.
+auto take_data_bytes(std::span<uint8_t const> data, size_t& offset, int count, uint8_t& d1, uint8_t& d2) -> void
+{
+    d1 = count >= 1 ? data[offset] : 0;
+    d2 = count >= 2 ? data[offset + 1] : 0;
+    offset += count;
+}
+
 auto handle_channel_message(
     std::span<uint8_t const> data,
     size_t& offset,
@@ -135,7 +156,7 @@ auto handle_channel_message(
     uint8_t status = running_status;
     uint8_t d1 = 0;
     uint8_t d2 = 0;
-    if (event_byte >= 0x80) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+    if (event_byte >= 0x80) {
         status = event_byte;
         ++offset;
         auto const count = data_byte_count(event_byte);
@@ -143,9 +164,7 @@ auto handle_channel_message(
             on_error(MidiError::unexpected_eof);
             return false;
         }
-        d1 = count >= 1 ? data[offset] : 0;
-        d2 = count >= 2 ? data[offset + 1] : 0;
-        offset += count;
+        take_data_bytes(data, offset, count, d1, d2);
         // Channel-voice status (0x80-0xEF) enables running status; a
         // system-common status (0xF1-0xF6) cancels it per the MIDI spec.
         running_status = event_byte < 0xF0 ? event_byte : 0;
@@ -170,29 +189,41 @@ auto handle_channel_message(
     return emit_channel_message(abs_time, status, d1, d2, on_message, on_error);
 }
 
-}  // namespace
+/// The callbacks of a read, with a function that does nothing in place of
+/// each one the caller left empty.
+auto with_defaults(MidiFileCallbacks const& cb) -> MidiFileCallbacks
+{
+    return MidiFileCallbacks{
+        .on_header = cb.on_header ? cb.on_header : decltype(cb.on_header){[](int, int, int) {}},
+        .on_track_start = cb.on_track_start ? cb.on_track_start : decltype(cb.on_track_start){[](int) {}},
+        .on_track_end = cb.on_track_end ? cb.on_track_end : decltype(cb.on_track_end){[](MidiTick, int) {}},
+        .on_message = cb.on_message ? cb.on_message : decltype(cb.on_message){[](MidiTick, MidiMessage const&) {}},
+        .on_sysex = cb.on_sysex ? cb.on_sysex : decltype(cb.on_sysex){[](MidiTick, SysexEvent const&) {}},
+        .on_meta = cb.on_meta ? cb.on_meta : decltype(cb.on_meta){[](MidiTick, MetaEvent const&) {}},
+        .on_error = cb.on_error ? cb.on_error : decltype(cb.on_error){[](MidiError) {}}};
+}
 
-auto read_midi_file(std::span<uint8_t const> data, MidiFileCallbacks const& cb) -> Status
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    auto const on_header = cb.on_header ? cb.on_header : decltype(cb.on_header){[](int, int, int) {}};
-    auto const on_track_start = cb.on_track_start ? cb.on_track_start : decltype(cb.on_track_start){[](int) {}};
-    auto const on_track_end = cb.on_track_end ? cb.on_track_end : decltype(cb.on_track_end){[](MidiTick, int) {}};
-    auto const on_message = cb.on_message ? cb.on_message : decltype(cb.on_message){[](MidiTick, MidiMessage const&) {}};
-    auto const on_sysex = cb.on_sysex ? cb.on_sysex : decltype(cb.on_sysex){[](MidiTick, SysexEvent const&) {}};
-    auto const on_meta = cb.on_meta ? cb.on_meta : decltype(cb.on_meta){[](MidiTick, MetaEvent const&) {}};
-    auto const on_error = cb.on_error ? cb.on_error : decltype(cb.on_error){[](MidiError) {}};
-
-    size_t offset = 0;
-
-    // Read MThd header
-    auto const mthd_id = read_u32(data, offset);
-    if (!mthd_id.has_value()) {
+/// Read a four-byte chunk id and check that it is the expected one.
+auto expect_chunk_id(std::span<uint8_t const> data, size_t& offset, uint32_t expected, MidiError mismatch) -> Status
+{
+    auto const id = read_u32(data, offset);
+    if (!id.has_value()) {
         return failure(MidiError::unexpected_eof);
     }
-    if (mthd_id.value() != 0x4D546864u) {
-        return failure(MidiError::invalid_header);
+    if (id.value() != expected) {
+        return failure(mismatch);
     }
+    return success();
+}
 
+/// Read the MThd chunk's id and its length, which covers at least the six
+/// bytes of the chunk's three fields.
+auto read_mthd_length(std::span<uint8_t const> data, size_t& offset) -> StatusValue<uint32_t>
+{
+    auto const id = expect_chunk_id(data, offset, 0x4D546864u, MidiError::invalid_header);
+    if (!id.has_value()) {
+        return failure(id.error());
+    }
     auto const mthd_len = read_u32(data, offset);
     if (!mthd_len.has_value()) {
         return failure(MidiError::unexpected_eof);
@@ -200,87 +231,175 @@ auto read_midi_file(std::span<uint8_t const> data, MidiFileCallbacks const& cb) 
     if (mthd_len.value() < 6) {
         return failure(MidiError::invalid_header);
     }
+    return mthd_len.value();
+}
 
-    auto const format = read_u16(data, offset);
-    if (!format.has_value()) {
+/// The three fields of an MThd chunk.
+struct MthdFields
+{
+    uint16_t format;
+    uint16_t ntrks;
+    uint16_t division;
+};
+
+/// Read one two-byte field of an MThd chunk into @p field; false when the
+/// data ends before it.
+auto read_mthd_field(std::span<uint8_t const> data, size_t& offset, uint16_t& field) -> bool
+{
+    auto const value = read_u16(data, offset);
+    if (!value.has_value()) {
+        return false;
+    }
+    field = value.value();
+    return true;
+}
+
+/// Read the three two-byte fields of an MThd chunk.
+auto read_mthd_fields(std::span<uint8_t const> data, size_t& offset) -> StatusValue<MthdFields>
+{
+    MthdFields fields{};
+    if (!read_mthd_field(data, offset, fields.format)) {
         return failure(MidiError::unexpected_eof);
     }
-
-    auto const ntrks = read_u16(data, offset);
-    if (!ntrks.has_value()) {
+    if (!read_mthd_field(data, offset, fields.ntrks)) {
         return failure(MidiError::unexpected_eof);
     }
-
-    auto const division = read_u16(data, offset);
-    if (!division.has_value()) {
+    if (!read_mthd_field(data, offset, fields.division)) {
         return failure(MidiError::unexpected_eof);
     }
+    return fields;
+}
 
+/// Read the MThd chunk and step past any bytes it holds beyond its three
+/// fields.
+auto read_mthd(std::span<uint8_t const> data, size_t& offset) -> StatusValue<MthdFields>
+{
+    auto const mthd_len = read_mthd_length(data, offset);
+    if (!mthd_len.has_value()) {
+        return failure(mthd_len.error());
+    }
+    auto const fields = read_mthd_fields(data, offset);
+    if (!fields.has_value()) {
+        return failure(fields.error());
+    }
     if (mthd_len.value() > 6) {
         offset += mthd_len.value() - 6;
     }
+    return fields;
+}
 
-    on_header(static_cast<int>(format.value()), static_cast<int>(ntrks.value()), static_cast<int>(division.value()));
+/// Read an MTrk chunk's id and length and give the offset one past the
+/// track's last byte.
+auto read_track_end(std::span<uint8_t const> data, size_t& offset) -> StatusValue<size_t>
+{
+    auto const id = expect_chunk_id(data, offset, 0x4D54726Bu, MidiError::malformed_file);
+    if (!id.has_value()) {
+        return failure(id.error());
+    }
+    auto const mtrk_len = read_u32(data, offset);
+    if (!mtrk_len.has_value()) {
+        return failure(MidiError::unexpected_eof);
+    }
+    if ((offset + mtrk_len.value()) > data.size()) {
+        return failure(MidiError::unexpected_eof);
+    }
+    return offset + mtrk_len.value();
+}
 
-    for (int trk = 0; trk < static_cast<int>(ntrks.value());
-         ++trk) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-        auto const mtrk_id = read_u32(data, offset);
-        if (!mtrk_id.has_value()) {
-            return failure(MidiError::unexpected_eof);
+/// Where the read of one track stands.
+struct TrackState
+{
+    size_t end_offset;
+    int number;
+    MidiTick abs_time{0};
+    uint8_t running_status{0};
+};
+
+/// Hand the event at the offset to the handler for its kind. Gives false
+/// when the event could not be parsed and the error has been reported.
+auto dispatch_track_event(std::span<uint8_t const> data, size_t& offset, TrackState& track, MidiFileCallbacks const& cb) -> bool
+{
+    auto const event_byte = data[offset];
+    if (event_byte == 0xFF) {
+        ++offset;  // consume 0xFF status byte
+        return handle_meta_event(
+            data, offset, track.end_offset, track.abs_time, track.number, cb.on_meta, cb.on_track_end, cb.on_error);
+    }
+    if ((event_byte == 0xF0) || (event_byte == 0xF7)) {
+        ++offset;  // consume F0 / F7 status byte
+        return handle_sysex_event(data, offset, track.end_offset, track.abs_time, event_byte, cb.on_sysex, cb.on_error);
+    }
+    return handle_channel_message(
+        data, offset, track.end_offset, track.abs_time, event_byte, track.running_status, cb.on_message, cb.on_error);
+}
+
+/// Read one event's delta time and then the event. Gives false when either
+/// could not be parsed and the error has been reported.
+auto read_track_event(std::span<uint8_t const> data, size_t& offset, TrackState& track, MidiFileCallbacks const& cb) -> bool
+{
+    auto const delta = detail::read_vlq(data, offset);
+    if (!delta.has_value()) {
+        cb.on_error(MidiError::invalid_vlq);
+        return false;
+    }
+    track.abs_time += delta.value();
+
+    if (offset >= track.end_offset) {
+        cb.on_error(MidiError::unexpected_eof);
+        return false;
+    }
+    return dispatch_track_event(data, offset, track, cb);
+}
+
+/// Read a track's events and leave the offset at the track's end. An event
+/// that cannot be parsed ends the track's read early.
+auto read_track_events(std::span<uint8_t const> data, size_t& offset, TrackState track, MidiFileCallbacks const& cb) -> void
+{
+    while (offset < track.end_offset) {
+        if (!read_track_event(data, offset, track, cb)) {
+            break;
         }
-        if (mtrk_id.value() != 0x4D54726Bu) {
-            return failure(MidiError::malformed_file);
-        }
+    }
+    offset = track.end_offset;
+}
 
-        auto const mtrk_len = read_u32(data, offset);
-        if (!mtrk_len.has_value()) {
-            return failure(MidiError::unexpected_eof);
-        }
-
-        auto const track_end_offset = offset + mtrk_len.value();
-        if (track_end_offset > data.size()) {
-            return failure(MidiError::unexpected_eof);
-        }
-
-        on_track_start(trk);
-
-        MidiTick abs_time = 0;
-        uint8_t running_status = 0;
-
-        while (offset < track_end_offset) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
-            auto const delta = detail::read_vlq(data, offset);
-            if (!delta.has_value()) {
-                on_error(MidiError::invalid_vlq);
-                break;
-            }
-            abs_time += delta.value();
-
-            if (offset >= track_end_offset) {
-                on_error(MidiError::unexpected_eof);
-                break;
-            }
-
-            auto const event_byte = data[offset];
-            bool keep_going = true;
-            if (event_byte == 0xFF) {
-                ++offset;  // consume 0xFF status byte
-                keep_going = handle_meta_event(data, offset, track_end_offset, abs_time, trk, on_meta, on_track_end, on_error);
-            } else if ((event_byte == 0xF0) || (event_byte == 0xF7)) {
-                ++offset;  // consume F0 / F7 status byte
-                keep_going = handle_sysex_event(data, offset, track_end_offset, abs_time, event_byte, on_sysex, on_error);
-            } else {
-                keep_going = handle_channel_message(
-                    data, offset, track_end_offset, abs_time, event_byte, running_status, on_message, on_error);
-            }
-            if (!keep_going) {
-                break;
-            }
-        }
-
-        offset = track_end_offset;
+/// Read one MTrk chunk and deliver its events.
+auto read_track(std::span<uint8_t const> data, size_t& offset, int trk, MidiFileCallbacks const& cb) -> Status
+{
+    auto const track_end_offset = read_track_end(data, offset);
+    if (!track_end_offset.has_value()) {
+        return failure(track_end_offset.error());
     }
 
+    cb.on_track_start(trk);
+    read_track_events(data, offset, TrackState{.end_offset = track_end_offset.value(), .number = trk}, cb);
     return success();
+}
+
+/// Read the MTrk chunks that follow the header.
+auto read_tracks(std::span<uint8_t const> data, size_t offset, int ntrks, MidiFileCallbacks const& cb) -> Status
+{
+    for (int trk = 0; trk < ntrks; ++trk) {
+        auto const track = read_track(data, offset, trk, cb);
+        if (!track.has_value()) {
+            return failure(track.error());
+        }
+    }
+    return success();
+}
+
+}  // namespace
+
+auto read_midi_file(std::span<uint8_t const> data, MidiFileCallbacks const& cb) -> Status
+{
+    auto const callbacks = with_defaults(cb);
+    size_t offset = 0;
+    auto const mthd = read_mthd(data, offset);
+    if (!mthd.has_value()) {
+        return failure(mthd.error());
+    }
+    callbacks.on_header(static_cast<int>(mthd->format), static_cast<int>(mthd->ntrks), static_cast<int>(mthd->division));
+    return read_tracks(data, offset, static_cast<int>(mthd->ntrks), callbacks);
 }
 
 }  // namespace statusbar::midi

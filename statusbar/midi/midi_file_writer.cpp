@@ -106,8 +106,44 @@ auto MidiFileWriter::end_track() -> Status
     return success();
 }
 
+auto MidiFileWriter::write_status_byte(MidiMessage const& msg) -> Status
+{
+    if (msg.is_channel_message() && (msg.status() == running_status_)) {
+        // Running status: omit status byte
+        return success();
+    }
+    auto const s = append_byte(msg.status());
+    if (is_failure(s)) {
+        return s;
+    }
+    if (msg.is_channel_message()) {
+        running_status_ = msg.status();
+    } else {
+        running_status_ = 0;
+    }
+    return success();
+}
+
+auto MidiFileWriter::write_data_bytes(MidiMessage const& msg) -> Status
+{
+    auto const count = data_byte_count(msg.status());
+    if (count >= 1) {
+        auto const s = append_byte(msg.data1());
+        if (is_failure(s)) {
+            return s;
+        }
+    }
+    if (count >= 2) {
+        auto const s = append_byte(msg.data2());
+        if (is_failure(s)) {
+            return s;
+        }
+    }
+    return success();
+}
+
 auto MidiFileWriter::write_message(MidiTick time, MidiMessage const& msg) -> Status
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+{
     if (!in_track_) {
         return failure(MidiError::malformed_file);
     }
@@ -116,41 +152,37 @@ auto MidiFileWriter::write_message(MidiTick time, MidiMessage const& msg) -> Sta
     if (is_failure(s)) {
         return s;
     }
+    s = write_status_byte(msg);
+    if (is_failure(s)) {
+        return s;
+    }
+    return write_data_bytes(msg);
+}
 
-    auto const count = data_byte_count(msg.status());
-
-    if (msg.is_channel_message() && (msg.status() == running_status_)) {
-        // Running status: omit status byte
-    } else {
-        s = append_byte(msg.status());
-        if (is_failure(s)) {
-            return s;
-        }
-        if (msg.is_channel_message()) {
-            running_status_ = msg.status();
-        } else {
-            running_status_ = 0;
-        }
+auto MidiFileWriter::begin_non_channel_event(MidiTick time, uint8_t status) -> Status
+{
+    auto const s = write_delta_time(time);
+    if (is_failure(s)) {
+        return s;
     }
 
-    if (count >= 1) {
-        s = append_byte(msg.data1());
-        if (is_failure(s)) {
-            return s;
-        }
-    }
-    if (count >= 2) {
-        s = append_byte(msg.data2());
-        if (is_failure(s)) {
-            return s;
-        }
+    running_status_ = 0;
+
+    return append_byte(status);
+}
+
+auto MidiFileWriter::write_counted_body(std::span<uint8_t const> data) -> Status
+{
+    auto const s = detail::write_vlq(output_, static_cast<uint32_t>(data.size()));
+    if (is_failure(s)) {
+        return s;
     }
 
-    return success();
+    return output_.append(data);
 }
 
 auto MidiFileWriter::write_sysex(MidiTick time, std::span<uint8_t const> data, uint8_t status) -> Status
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+{
     if (!in_track_) {
         return failure(MidiError::malformed_file);
     }
@@ -158,24 +190,11 @@ auto MidiFileWriter::write_sysex(MidiTick time, std::span<uint8_t const> data, u
         return failure(MidiError::invalid_status);
     }
 
-    auto s = write_delta_time(time);
+    auto const s = begin_non_channel_event(time, status);
     if (is_failure(s)) {
         return s;
     }
-
-    running_status_ = 0;
-
-    s = append_byte(status);
-    if (is_failure(s)) {
-        return s;
-    }
-
-    s = detail::write_vlq(output_, static_cast<uint32_t>(data.size()));
-    if (is_failure(s)) {
-        return s;
-    }
-
-    return output_.append(data);
+    return write_counted_body(data);
 }
 
 auto MidiFileWriter::write_meta(MidiTick time, uint8_t meta_type, std::span<uint8_t const> data) -> Status

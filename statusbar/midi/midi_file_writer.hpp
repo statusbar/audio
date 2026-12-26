@@ -44,6 +44,16 @@ class MidiFileWriter
 
   private:
     [[nodiscard]] auto write_delta_time(MidiTick time) -> Status;
+    /// Append a message's status byte, unless running status lets it be
+    /// left out, and note the running status the message leaves behind.
+    [[nodiscard]] auto write_status_byte(MidiMessage const& msg) -> Status;
+    /// Append the data bytes a message carries.
+    [[nodiscard]] auto write_data_bytes(MidiMessage const& msg) -> Status;
+    /// Start an event that cancels running status: its delta time, then
+    /// its status byte.
+    [[nodiscard]] auto begin_non_channel_event(MidiTick time, uint8_t status) -> Status;
+    /// Append a variable-length quantity that counts a body, then the body.
+    [[nodiscard]] auto write_counted_body(std::span<uint8_t const> data) -> Status;
     [[nodiscard]] auto append_u16(uint16_t val) -> Status;
     [[nodiscard]] auto append_u32(uint32_t val) -> Status;
     [[nodiscard]] auto append_byte(uint8_t val) -> Status;
