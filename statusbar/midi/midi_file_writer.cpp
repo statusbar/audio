@@ -107,7 +107,7 @@ auto MidiFileWriter::end_track() -> Status
 }
 
 auto MidiFileWriter::write_message(MidiTick time, MidiMessage const& msg) -> Status
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     if (!in_track_) {
         return failure(MidiError::malformed_file);
     }
@@ -119,7 +119,7 @@ auto MidiFileWriter::write_message(MidiTick time, MidiMessage const& msg) -> Sta
 
     auto const count = data_byte_count(msg.status());
 
-    if (msg.is_channel_message() && msg.status() == running_status_) {
+    if (msg.is_channel_message() && (msg.status() == running_status_)) {
         // Running status: omit status byte
     } else {
         s = append_byte(msg.status());
@@ -150,11 +150,11 @@ auto MidiFileWriter::write_message(MidiTick time, MidiMessage const& msg) -> Sta
 }
 
 auto MidiFileWriter::write_sysex(MidiTick time, std::span<uint8_t const> data, uint8_t status) -> Status
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     if (!in_track_) {
         return failure(MidiError::malformed_file);
     }
-    if (status != 0xF0 && status != 0xF7) {
+    if ((status != 0xF0) && (status != 0xF7)) {
         return failure(MidiError::invalid_status);
     }
 

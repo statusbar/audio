@@ -36,7 +36,7 @@ auto count_zero_crossings(std::span<double const> signal) noexcept -> size_t
     }
     size_t crossings = 0;
     for (size_t i = 1; i < signal.size(); ++i) {
-        if ((signal[i - 1] < 0.0 && signal[i] >= 0.0) || (signal[i - 1] >= 0.0 && signal[i] < 0.0)) {
+        if (((signal[i - 1] < 0.0) && (signal[i] >= 0.0)) || ((signal[i - 1] >= 0.0) && (signal[i] < 0.0))) {
             ++crossings;
         }
     }
@@ -50,7 +50,7 @@ auto count_zero_crossings(std::span<float const> signal) noexcept -> size_t
     }
     size_t crossings = 0;
     for (size_t i = 1; i < signal.size(); ++i) {
-        if ((signal[i - 1] < 0.0F && signal[i] >= 0.0F) || (signal[i - 1] >= 0.0F && signal[i] < 0.0F)) {
+        if (((signal[i - 1] < 0.0F) && (signal[i] >= 0.0F)) || ((signal[i - 1] >= 0.0F) && (signal[i] < 0.0F))) {
             ++crossings;
         }
     }

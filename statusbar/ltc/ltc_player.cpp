@@ -52,10 +52,10 @@ auto monitor_fixed_playback(
     FixedPlaybackState& state, audio::OutputStream& stream, PlayerTiming const& timing, PlayerOutput const& out) -> void
 {
     uint8_t const fps = frames_per_second(state.generator->frame_rate());
-    while (!state.is_finished() && stream.is_running()) {
+    while ((!state.is_finished()) && stream.is_running()) {
         timing.wait_for(std::chrono::milliseconds(100));
         size_t const current_frames = state.frames_generated.load(std::memory_order_relaxed);
-        if (current_frames > 0 && current_frames % fps == 0) {
+        if ((current_frames > 0) && ((current_frames % fps) == 0)) {
             double progress = static_cast<double>(current_frames) * 100.0 / static_cast<double>(state.total_frames);
             out.say("  Progress: {:.1f}% (TC: {})", progress, state.published_timecode().to_string());
         }

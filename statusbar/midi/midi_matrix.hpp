@@ -64,7 +64,7 @@ class MidiMatrix
     /// number outside 0-127 or a channel outside 0-15).
     [[nodiscard]] constexpr auto note_count(uint8_t channel, uint8_t note) const -> uint8_t
     {
-        if (channel >= num_channels || note >= num_notes) {
+        if ((channel >= num_channels) || (note >= num_notes)) {
             return 0;
         }
         return note_on_count_[channel][note];
@@ -124,7 +124,7 @@ class MidiMatrix
 
     constexpr auto dec_note_count(uint8_t channel, uint8_t note) -> void
     {
-        if (note < num_notes && note_on_count_[channel][note] > 0) {
+        if ((note < num_notes) && (note_on_count_[channel][note] > 0)) {
             --note_on_count_[channel][note];
             --channel_count_[channel];
             --total_count_;

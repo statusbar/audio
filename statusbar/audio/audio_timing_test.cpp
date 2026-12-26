@@ -299,7 +299,7 @@ TEST(audio_timing_edge, fractional_ms_latency)
 
     // 0.1ms at 48kHz = 4.8 frames -> 5 (rounded up)
     frames = frames_for_latency_ms(0.1, sample_rates::rate_48000);
-    EXPECT_TRUE(frames >= 4 && frames <= 5);
+    EXPECT_TRUE((frames >= 4) && (frames <= 5));
 }
 
 TEST(audio_timing_edge, period_time_common_sizes)

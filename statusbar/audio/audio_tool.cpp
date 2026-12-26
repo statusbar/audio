@@ -284,7 +284,7 @@ int run_record(Config const& cfg)
 // ---------------------------------------------------------------------------
 
 int run_play(Config const& cfg)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     auto out_dev = DeviceManager::find_device(cfg.device, false);
     if (!out_dev) {
         out_dev = DeviceManager::default_output_device();
@@ -343,8 +343,9 @@ int run_play(Config const& cfg)
     std::atomic<uint64_t> audio_frames{0};
     std::atomic<bool> playback_done{false};
 
-    auto callback = [&ring, &audio_frames, &playback_done, out_channels, file_channels = cfg.channels](
-                        AudioCallbackParamsFloat const& params) -> statusbar::Status {
+    auto callback =
+        [&ring, &audio_frames, &playback_done, out_channels, file_channels = cfg.channels](AudioCallbackParamsFloat const& params)
+        -> statusbar::Status {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         if (params.output_buffers.empty()) {
             return statusbar::success();
         }
@@ -363,9 +364,9 @@ int run_play(Config const& cfg)
         }
 
         // If file has fewer channels than output, duplicate ch0 to remaining
-        if (file_channels < out_channels && n > 0) {
+        if ((file_channels < out_channels) && (n > 0)) {
             auto ch0 = params.output_buffers[0].sample;
-            for (uint32_t c = file_channels; c < out_channels && c < params.output_buffers.size(); ++c) {
+            for (uint32_t c = file_channels; (c < out_channels) && (c < params.output_buffers.size()); ++c) {
                 auto out = params.output_buffers[c].sample;
                 for (size_t i = 0; i < n; ++i) {
                     out[i] = ch0[i];
@@ -375,7 +376,7 @@ int run_play(Config const& cfg)
 
         audio_frames.fetch_add(frames, std::memory_order_relaxed);
 
-        if (n == 0 && playback_done.load(std::memory_order_relaxed)) {
+        if ((n == 0) && playback_done.load(std::memory_order_relaxed)) {
             g_running.store(false, std::memory_order_relaxed);
         }
 
@@ -463,7 +464,7 @@ int run_play(Config const& cfg)
 // ---------------------------------------------------------------------------
 
 int run_passthrough(Config const& cfg)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     // --- Resolve input device ---
     auto in_dev = DeviceManager::find_device(cfg.device, true);
     if (!in_dev) {
@@ -530,11 +531,11 @@ int run_passthrough(Config const& cfg)
     std::println("  Buffer:      {} frames ({:.1f} ms)", cfg.buffer_frames, 1000.0 * cfg.buffer_frames / actual_rate);
     std::println("  Ring:        {} frames ({:.1f} ms)", ring_frames, 1000.0 * static_cast<double>(ring_frames) / actual_rate);
     std::println("  Filter:      {}", cfg.filter);
-    if (cfg.filter != "none" && cfg.filter != "gain") {
+    if ((cfg.filter != "none") && (cfg.filter != "gain")) {
         std::println("  Cutoff:      {:.1f} Hz, Q: {:.3f}", cfg.cutoff, cfg.q);
     }
     auto const is_gain_filter_type = [](std::string_view f) {
-        return f == "peak" || f == "lowshelf" || f == "highshelf" || f == "gain";
+        return (f == "peak") || (f == "lowshelf") || (f == "highshelf") || (f == "gain");
     };
     if (is_gain_filter_type(cfg.filter)) {
         std::println("  Gain:        {:.1f} dB", cfg.gain_db);
@@ -584,7 +585,7 @@ int run_passthrough(Config const& cfg)
 
     std::vector<BiQuad<float>> biquads(out_channels);
     std::vector<Gain<float>> gains(out_channels);
-    bool const use_biquad = (cfg.filter != "none" && cfg.filter != "gain");
+    bool const use_biquad = ((cfg.filter != "none") && (cfg.filter != "gain"));
     bool const use_gain = (cfg.filter == "gain");
 
     FilterParams<> const fp{
@@ -642,7 +643,7 @@ int run_passthrough(Config const& cfg)
         }
 
         // Wait for space in playback ring
-        while (process_running.load(std::memory_order_relaxed) && playback_ring.available_write() < n) {
+        while (process_running.load(std::memory_order_relaxed) && (playback_ring.available_write() < n)) {
             std::this_thread::sleep_for(std::chrono::microseconds(100));
         }
 
@@ -737,7 +738,7 @@ int run_passthrough(Config const& cfg)
 // ---------------------------------------------------------------------------
 
 int main(int argc, char* argv[])
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     Config cfg;
     auto specs = build_arg_specs(cfg);
     auto cli_result = statusbar::config::parse_cli_args(argc, argv, specs, print_usage, "statusbar-audio-tool");
@@ -753,8 +754,8 @@ int main(int argc, char* argv[])
 
     // Show relevant devices
     auto devices = DeviceManager::enumerate_devices();
-    bool const show_input = (cfg.mode == "record" || cfg.mode == "passthrough");
-    bool const show_output = (cfg.mode == "play" || cfg.mode == "passthrough");
+    bool const show_input = ((cfg.mode == "record") || (cfg.mode == "passthrough"));
+    bool const show_output = ((cfg.mode == "play") || (cfg.mode == "passthrough"));
     if (show_input) {
         std::println("Available input devices:");
         for (auto const& d : devices) {

@@ -55,7 +55,7 @@ enum class FrameRate : uint8_t
 /// \return true if the frame rate is drop-frame.
 [[nodiscard]] constexpr auto is_drop_frame(FrameRate rate) noexcept
 {
-    return rate == FrameRate::Rate_29_97_DF || rate == FrameRate::Rate_30_DF;
+    return (rate == FrameRate::Rate_29_97_DF) || (rate == FrameRate::Rate_30_DF);
 }
 
 /// Get the actual frame rate as a double (for timing calculations).
@@ -134,18 +134,21 @@ struct Timecode
     /// Check if timecode component values exceed valid ranges
     [[nodiscard]] constexpr auto is_out_of_range(uint8_t max_frames) const noexcept
     {
-        return hours >= 24 || minutes >= 60 || seconds >= 60 || frames >= max_frames;
+        return (hours >= 24) || (minutes >= 60) || (seconds >= 60) || (frames >= max_frames);
     }
 
     /// Check if the current position is a drop-frame skip point
     /// (frames 0,1 at start of each minute except 0, 10, 20, 30, 40, 50)
-    [[nodiscard]] constexpr auto is_drop_frame_skip() const noexcept { return frames < 2 && seconds == 0 && (minutes % 10) != 0; }
+    [[nodiscard]] constexpr auto is_drop_frame_skip() const noexcept
+    {
+        return (frames < 2) && (seconds == 0) && ((minutes % 10) != 0);
+    }
 
     /// Check if at or before the drop-frame boundary (frames 0-2 at skip points)
     /// Used by decrement_frame to decide when to roll back to previous second
     [[nodiscard]] constexpr auto at_drop_frame_boundary() const noexcept
     {
-        return frames <= 2 && seconds == 0 && (minutes % 10) != 0;
+        return (frames <= 2) && (seconds == 0) && ((minutes % 10) != 0);
     }
 
     /// Validate timecode values for the configured frame rate
@@ -211,7 +214,7 @@ struct Timecode
     {
         uint8_t const max_frames = frames_per_second(rate);
 
-        if (frames == 0 || (is_drop_frame(rate) && at_drop_frame_boundary())) {
+        if ((frames == 0) || (is_drop_frame(rate) && at_drop_frame_boundary())) {
             // Need to roll back to previous second
             if (seconds == 0) {
                 seconds = 59;
@@ -327,8 +330,8 @@ struct Timecode
 
     constexpr auto operator==(Timecode const& other) const noexcept -> bool
     {
-        return hours == other.hours && minutes == other.minutes && seconds == other.seconds && frames == other.frames &&
-            rate == other.rate;
+        return (hours == other.hours) && (minutes == other.minutes) && (seconds == other.seconds) && (frames == other.frames) &&
+            (rate == other.rate);
     }
 
     /// Format as string HH:MM:SS:FF (or HH:MM:SS;FF for drop frame)

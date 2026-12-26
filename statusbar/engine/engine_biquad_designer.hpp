@@ -199,7 +199,7 @@ class BiquadDesigner
             // already match last_endpoint_ from the initial copy above.
         }
 
-        if (output_pipe_ != nullptr && output_pipe_->can_publish()) {
+        if ((output_pipe_ != nullptr) && output_pipe_->can_publish()) {
             output_pipe_->publish(make_segment(last_endpoint_, new_endpoint, recip_samples_per_leg));
         }
         last_endpoint_ = new_endpoint;

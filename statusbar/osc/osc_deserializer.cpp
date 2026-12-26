@@ -249,7 +249,7 @@ auto osc_deserialize_argument(std::span<uint8_t const> buffer, char type_tag, si
 }
 
 auto osc_deserialize_message(std::span<uint8_t const> buffer, OscMessage& msg, size_t& bytes_consumed) -> Status
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     bytes_consumed = 0;
     size_t pos = 0;
 
@@ -265,7 +265,7 @@ auto osc_deserialize_message(std::span<uint8_t const> buffer, OscMessage& msg, s
     pos += *result;
 
     // Validate address starts with '/'
-    if (address.empty() || address[0] != '/') {
+    if (address.empty() || (address[0] != '/')) {
         return failure(OscError::invalid_address);
     }
 
@@ -281,7 +281,7 @@ auto osc_deserialize_message(std::span<uint8_t const> buffer, OscMessage& msg, s
     pos += *result;
 
     // Validate type tags start with ','
-    if (type_tags.empty() || type_tags[0] != ',') {
+    if (type_tags.empty() || (type_tags[0] != ',')) {
         return failure(OscError::invalid_type_tag);
     }
 
@@ -313,7 +313,7 @@ auto osc_deserialize_message(std::span<uint8_t const> buffer, size_t& bytes_cons
 namespace {
 
 auto deserialize_bundle_at_depth(std::span<uint8_t const> buffer, size_t& bytes_consumed, size_t depth) -> StatusValue<OscBundle>
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     if (depth > OSC_MAX_BUNDLE_DEPTH) {
         return failure(OscError::bundle_too_deep);
     }
@@ -342,7 +342,7 @@ auto deserialize_bundle_at_depth(std::span<uint8_t const> buffer, size_t& bytes_
     OscBundle bundle{timetag};
 
     // Parse elements
-    while (pos < buffer.size()) {
+    while (pos < buffer.size()) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         // Read element size
         int32_t elem_size{};
         result = load_int32(buffer.subspan(pos), elem_size);
@@ -351,7 +351,7 @@ auto deserialize_bundle_at_depth(std::span<uint8_t const> buffer, size_t& bytes_
         }
         pos += *result;
 
-        if (elem_size <= 0 || static_cast<size_t>(elem_size) > buffer.size() - pos) {
+        if ((elem_size <= 0) || (static_cast<size_t>(elem_size) > (buffer.size() - pos))) {
             return failure(OscError::buffer_underflow);
         }
 

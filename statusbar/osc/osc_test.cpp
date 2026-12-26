@@ -54,25 +54,25 @@ static_assert(sizeof(NtpTimetag) == 8);
 // NtpTimetag::immediate() - constexpr verification
 static_assert([]() constexpr {
     auto tt = NtpTimetag::immediate();
-    return tt.get_seconds() == 0 && tt.get_fraction() == 1;
+    return (tt.get_seconds() == 0) && (tt.get_fraction() == 1);
 }());
 
 // NtpTimetag::is_immediate() - constexpr verification
 static_assert([]() constexpr {
     auto tt = NtpTimetag::immediate();
-    return tt.is_immediate() && !tt.is_zero();
+    return tt.is_immediate() && (!tt.is_zero());
 }());
 
 // NtpTimetag::is_zero() - constexpr verification
 static_assert([]() constexpr {
     NtpTimetag tt{};
-    return tt.is_zero() && !tt.is_immediate();
+    return tt.is_zero() && (!tt.is_immediate());
 }());
 
 // NtpTimetag construction and getters - constexpr verification
 static_assert([]() constexpr {
     NtpTimetag tt{100, 200};
-    return tt.get_seconds() == 100 && tt.get_fraction() == 200;
+    return (tt.get_seconds() == 100) && (tt.get_fraction() == 200);
 }());
 
 // NtpTimetag setters - constexpr verification
@@ -80,7 +80,7 @@ static_assert([]() constexpr {
     NtpTimetag tt{};
     tt.set_seconds(42);
     tt.set_fraction(99);
-    return tt.get_seconds() == 42 && tt.get_fraction() == 99;
+    return (tt.get_seconds() == 42) && (tt.get_fraction() == 99);
 }());
 
 // osc_round_up() - constexpr verification
@@ -1370,7 +1370,7 @@ TEST(osc_decoder_safety, deeply_nested_bundles_rejected)
     // Build depth (OSC_MAX_BUNDLE_DEPTH + 5) bundles nested one inside the
     // next; the parser must reject rather than recurse into a stack overflow.
     std::vector<uint8_t> inner{'#', 'b', 'u', 'n', 'd', 'l', 'e', '\0', 0, 0, 0, 0, 0, 0, 0, 0};
-    for (size_t i = 0; i < OSC_MAX_BUNDLE_DEPTH + 5; ++i) {
+    for (size_t i = 0; i < (OSC_MAX_BUNDLE_DEPTH + 5); ++i) {
         auto const child_size = static_cast<uint32_t>(inner.size());
         std::vector<uint8_t> outer{'#', 'b', 'u', 'n', 'd', 'l', 'e', '\0', 0, 0, 0, 0, 0, 0, 0, 0};
         outer.push_back(static_cast<uint8_t>((child_size >> 24) & 0xFF));

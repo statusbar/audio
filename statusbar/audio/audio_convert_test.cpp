@@ -82,10 +82,10 @@ TEST(audio_convert, float_to_s16_midpoints)
 {
     // Test midpoint values (approximately half range)
     int16_t half_pos = convert_sample_float_to_s16(0.5f);
-    EXPECT_TRUE(half_pos > 16000 && half_pos < 17000);  // Approximately 16384
+    EXPECT_TRUE((half_pos > 16000) && (half_pos < 17000));  // Approximately 16384
 
     int16_t half_neg = convert_sample_float_to_s16(-0.5f);
-    EXPECT_TRUE(half_neg < -16000 && half_neg > -17000);  // Approximately -16384
+    EXPECT_TRUE((half_neg < -16000) && (half_neg > -17000));  // Approximately -16384
 }
 
 TEST(audio_convert, float_to_s16_overflow_clamp)
@@ -112,10 +112,10 @@ TEST(audio_convert, float_to_s32_midpoints)
     // Test midpoint values
     int32_t half_pos = convert_sample_float_to_s32(0.5f);
     // 0.5 * 2147483648 = 1073741824
-    EXPECT_TRUE(half_pos > 1073000000 && half_pos < 1074000000);
+    EXPECT_TRUE((half_pos > 1073000000) && (half_pos < 1074000000));
 
     int32_t half_neg = convert_sample_float_to_s32(-0.5f);
-    EXPECT_TRUE(half_neg < -1073000000 && half_neg > -1074000000);
+    EXPECT_TRUE((half_neg < -1073000000) && (half_neg > -1074000000));
 }
 
 TEST(audio_convert, float_to_s32_overflow_clamp)
@@ -133,7 +133,7 @@ TEST(audio_convert, s16_to_float_boundaries)
     EXPECT_EQ(convert_sample_s16_to_float(0), 0.0f);
 
     float max_pos = convert_sample_s16_to_float(32767);
-    EXPECT_TRUE(max_pos > 0.99f && max_pos < 1.0f);  // Close to but not quite 1.0
+    EXPECT_TRUE((max_pos > 0.99f) && (max_pos < 1.0f));  // Close to but not quite 1.0
 
     float max_neg = convert_sample_s16_to_float(-32768);
     EXPECT_EQ(max_neg, -1.0f);  // Exactly -1.0
@@ -143,10 +143,10 @@ TEST(audio_convert, s16_to_float_midpoints)
 {
     // Test midpoint values
     float half_pos = convert_sample_s16_to_float(16384);
-    EXPECT_TRUE(half_pos > 0.49f && half_pos < 0.51f);
+    EXPECT_TRUE((half_pos > 0.49f) && (half_pos < 0.51f));
 
     float half_neg = convert_sample_s16_to_float(-16384);
-    EXPECT_TRUE(half_neg < -0.49f && half_neg > -0.51f);
+    EXPECT_TRUE((half_neg < -0.49f) && (half_neg > -0.51f));
 }
 
 // S32 to Float conversion tests
@@ -158,7 +158,7 @@ TEST(audio_convert, s32_to_float_boundaries)
 
     float max_pos = convert_sample_s32_to_float(2147483647);
     // 2147483647 / 2147483648 = 0.9999999995..., which rounds to 1.0 in float32 precision
-    EXPECT_TRUE(max_pos > 0.99f && max_pos <= 1.0f);
+    EXPECT_TRUE((max_pos > 0.99f) && (max_pos <= 1.0f));
 
     float max_neg = convert_sample_s32_to_float(-2147483648);
     EXPECT_EQ(max_neg, -1.0f);  // Exactly -1.0
@@ -168,10 +168,10 @@ TEST(audio_convert, s32_to_float_midpoints)
 {
     // Test midpoint values
     float half_pos = convert_sample_s32_to_float(1073741824);
-    EXPECT_TRUE(half_pos > 0.49f && half_pos < 0.51f);
+    EXPECT_TRUE((half_pos > 0.49f) && (half_pos < 0.51f));
 
     float half_neg = convert_sample_s32_to_float(-1073741824);
-    EXPECT_TRUE(half_neg < -0.49f && half_neg > -0.51f);
+    EXPECT_TRUE((half_neg < -0.49f) && (half_neg > -0.51f));
 }
 
 // Round-trip tests
@@ -214,8 +214,8 @@ TEST(audio_convert, buffer_float_to_s16)
     convert_buffer_float_to_s16(input, output);
 
     EXPECT_EQ(output[0], 0);
-    EXPECT_TRUE(output[1] > 16000 && output[1] < 17000);
-    EXPECT_TRUE(output[2] < -16000 && output[2] > -17000);
+    EXPECT_TRUE((output[1] > 16000) && (output[1] < 17000));
+    EXPECT_TRUE((output[2] < -16000) && (output[2] > -17000));
     EXPECT_EQ(output[3], 32767);
 }
 
@@ -240,8 +240,8 @@ TEST(audio_convert, buffer_s16_to_float)
     convert_buffer_s16_to_float(input, output);
 
     EXPECT_EQ(output[0], 0.0f);
-    EXPECT_TRUE(output[1] > 0.49f && output[1] < 0.51f);
-    EXPECT_TRUE(output[2] < -0.49f && output[2] > -0.51f);
+    EXPECT_TRUE((output[1] > 0.49f) && (output[1] < 0.51f));
+    EXPECT_TRUE((output[2] < -0.49f) && (output[2] > -0.51f));
     EXPECT_TRUE(output[3] > 0.99f);
 }
 
@@ -253,8 +253,8 @@ TEST(audio_convert, buffer_s32_to_float)
     convert_buffer_s32_to_float(input, output);
 
     EXPECT_EQ(output[0], 0.0f);
-    EXPECT_TRUE(output[1] > 0.49f && output[1] < 0.51f);
-    EXPECT_TRUE(output[2] < -0.49f && output[2] > -0.51f);
+    EXPECT_TRUE((output[1] > 0.49f) && (output[1] < 0.51f));
+    EXPECT_TRUE((output[2] < -0.49f) && (output[2] > -0.51f));
     EXPECT_TRUE(output[3] > 0.99f);
 }
 
@@ -293,7 +293,7 @@ TEST(audio_convert, pointer_interface_s16_to_float)
     convert_s16_to_float(input.data(), output.data(), input.size());
 
     EXPECT_EQ(output[0], 0.0f);
-    EXPECT_TRUE(output[1] > 0.49f && output[1] < 0.51f);
+    EXPECT_TRUE((output[1] > 0.49f) && (output[1] < 0.51f));
     EXPECT_EQ(output[2], -1.0f);
 }
 
@@ -316,7 +316,7 @@ TEST(audio_convert_edge, s16_full_range)
 
     // Verify max positive S16 converts back correctly
     float from_max = convert_sample_s16_to_float(32767);
-    EXPECT_TRUE(from_max > 0.999f && from_max < 1.0f);
+    EXPECT_TRUE((from_max > 0.999f) && (from_max < 1.0f));
 }
 
 TEST(audio_convert_edge, s32_full_range)
@@ -328,7 +328,7 @@ TEST(audio_convert_edge, s32_full_range)
 
     // Verify max positive S32 converts back correctly
     float from_max = convert_sample_s32_to_float(2147483647);
-    EXPECT_TRUE(from_max > 0.999f && from_max <= 1.0f);
+    EXPECT_TRUE((from_max > 0.999f) && (from_max <= 1.0f));
 }
 
 TEST(audio_convert_edge, empty_buffer_conversion)

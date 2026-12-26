@@ -278,7 +278,7 @@ void write_ltc_file(
         gen.generate_frame(tc, frame_samples);
         sink.write(frame_samples);
         tc.increment_frame();
-        if ((frame_idx + 1) % fps == 0) {
+        if (((frame_idx + 1) % fps) == 0) {
             info(config.quiet, "  Progress: {:.1f}%", (frame_idx + 1) * 100.0 / total_frames);
         }
     }
@@ -376,20 +376,20 @@ GenerationInfo calculate_generation_info(Config const& config, statusbar::ltc::G
 /// @param result Output for parsed/validated values
 /// @return true if valid, false if validation failed (error already printed)
 bool validate_config(Config& config, ValidationResult& result)
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     // Set default output filename based on format if not specified
     if (config.output_file.empty()) {
         config.output_file = (config.format == OutputFormat::Wav16) ? "ltc_output.wav" : "ltc_output.raw";
     }
 
     // Validate realtime clock mode
-    if (config.use_realtime_clock && !config.play_audio) {
+    if (config.use_realtime_clock && (!config.play_audio)) {
         std::println(stderr, "Error: --realtime-clock requires --play (audio playback mode)");
         return false;
     }
 
     // Validate time offset (requires realtime clock mode)
-    if (!config.time_offset.empty() && !config.use_realtime_clock) {
+    if ((!config.time_offset.empty()) && (!config.use_realtime_clock)) {
         std::println(stderr, "Error: --time-offset requires --realtime-clock");
         return false;
     }
@@ -432,7 +432,7 @@ bool validate_config(Config& config, ValidationResult& result)
     }
 
     // Validate rise time
-    if (config.rise_time_us < 25.0 || config.rise_time_us > 250.0) {
+    if ((config.rise_time_us < 25.0) || (config.rise_time_us > 250.0)) {
         std::println(stderr, "Error: Rise time must be between 25 and 250 microseconds");
         return false;
     }

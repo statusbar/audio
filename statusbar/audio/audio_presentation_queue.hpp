@@ -422,7 +422,7 @@ class AudioPresentationQueue : public AudioPresentationQueueBase
     /// @return Sample value (zero if not written, out of range, or contended)
     [[nodiscard]] auto read_sample(int64_t const time, size_t const channel) noexcept -> T
     {
-        if (channel >= channels_ || !is_time_in_range(time)) {
+        if ((channel >= channels_) || (!is_time_in_range(time))) {
             return T{};
         }
         size_t const idx = time_to_index(time);
@@ -503,7 +503,7 @@ class AudioPresentationQueue : public AudioPresentationQueueBase
     /// @param center The producer's view of center_time
     [[nodiscard]] auto acquire_slot_for_write(int64_t time, int64_t center) noexcept -> std::optional<size_t>
     {
-        if (time < center || time >= center + static_cast<int64_t>(capacity_)) {
+        if ((time < center) || (time >= (center + static_cast<int64_t>(capacity_)))) {
             return std::nullopt;
         }
         size_t const idx = time_to_index(time);
@@ -563,7 +563,7 @@ class AudioPresentationQueue : public AudioPresentationQueueBase
         size_t const num_channels = (dst.size() < channels_) ? dst.size() : channels_;
         size_t const idx = time_to_index(time);
         auto const outcome = try_acquire_for_read(idx);
-        if (outcome == ReadAcquireOutcome::Acquired && slot_holds(idx, time)) {
+        if ((outcome == ReadAcquireOutcome::Acquired) && slot_holds(idx, time)) {
             copy_frame_out(idx, i, dst, num_channels, drain);
             ++result.frames_with_data;
             return;

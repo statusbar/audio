@@ -82,7 +82,7 @@ class CallbackHolder
             params.stream_time = t;
 
             // Setup input buffers if present
-            if (input != nullptr && !self->input_buffers_.empty()) {
+            if ((input != nullptr) && (!self->input_buffers_.empty())) {
                 for (size_t i = 0; i < self->input_buffers_.size(); ++i) {
                     self->input_buffers_[i].sample = std::span<float const>(input[i], frames);
                 }
@@ -90,7 +90,7 @@ class CallbackHolder
             }
 
             // Setup output buffers if present
-            if (output != nullptr && !self->output_buffers_.empty()) {
+            if ((output != nullptr) && (!self->output_buffers_.empty())) {
                 for (size_t i = 0; i < self->output_buffers_.size(); ++i) {
                     self->output_buffers_[i].sample = std::span<float>(output[i], frames);
                 }

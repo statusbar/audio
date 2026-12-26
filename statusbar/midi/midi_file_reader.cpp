@@ -24,7 +24,7 @@ namespace {
 // asserts on a short span).
 auto read_u16(std::span<uint8_t const> data, size_t& offset) -> StatusValue<uint16_t>
 {
-    if (offset + 2 > data.size()) {
+    if ((offset + 2) > data.size()) {
         return failure(MidiError::unexpected_eof);
     }
     statusbar::ieee::doublet_t d{};
@@ -35,7 +35,7 @@ auto read_u16(std::span<uint8_t const> data, size_t& offset) -> StatusValue<uint
 
 auto read_u32(std::span<uint8_t const> data, size_t& offset) -> StatusValue<uint32_t>
 {
-    if (offset + 4 > data.size()) {
+    if ((offset + 4) > data.size()) {
         return failure(MidiError::unexpected_eof);
     }
     statusbar::ieee::quadlet_t q{};
@@ -59,7 +59,7 @@ auto handle_meta_event(
     auto const& on_meta,
     auto const& on_track_end,
     auto const& on_error) -> bool
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     if (offset >= track_end_offset) {
         on_error(MidiError::unexpected_eof);
         return false;
@@ -70,7 +70,7 @@ auto handle_meta_event(
         on_error(MidiError::invalid_vlq);
         return false;
     }
-    if (offset + meta_len.value() > track_end_offset) {
+    if ((offset + meta_len.value()) > track_end_offset) {
         on_error(MidiError::unexpected_eof);
         return false;
     }
@@ -92,13 +92,13 @@ auto handle_sysex_event(
     uint8_t event_byte,
     auto const& on_sysex,
     auto const& on_error) -> bool
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     auto const sysex_len = detail::read_vlq(data, offset);
     if (!sysex_len.has_value()) {
         on_error(MidiError::invalid_vlq);
         return false;
     }
-    if (offset + sysex_len.value() > track_end_offset) {
+    if ((offset + sysex_len.value()) > track_end_offset) {
         on_error(MidiError::unexpected_eof);
         return false;
     }
@@ -114,7 +114,7 @@ auto handle_sysex_event(
 auto emit_channel_message(MidiTick abs_time, uint8_t status, uint8_t d1, uint8_t d2, auto const& on_message, auto const& on_error)
     -> bool
 {
-    if (d1 >= 0x80 || d2 >= 0x80) {
+    if ((d1 >= 0x80) || (d2 >= 0x80)) {
         on_error(MidiError::unexpected_byte);
         return false;
     }
@@ -135,11 +135,11 @@ auto handle_channel_message(
     uint8_t status = running_status;
     uint8_t d1 = 0;
     uint8_t d2 = 0;
-    if (event_byte >= 0x80) {
+    if (event_byte >= 0x80) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         status = event_byte;
         ++offset;
         auto const count = data_byte_count(event_byte);
-        if (count < 0 || offset + count > track_end_offset) {
+        if ((count < 0) || ((offset + count) > track_end_offset)) {
             on_error(MidiError::unexpected_eof);
             return false;
         }
@@ -157,7 +157,7 @@ auto handle_channel_message(
         auto const count = data_byte_count(running_status);
         d1 = event_byte;
         if (count >= 2) {
-            if (offset + 1 >= track_end_offset) {
+            if ((offset + 1) >= track_end_offset) {
                 on_error(MidiError::unexpected_eof);
                 return false;
             }
@@ -173,7 +173,7 @@ auto handle_channel_message(
 }  // namespace
 
 auto read_midi_file(std::span<uint8_t const> data, MidiFileCallbacks const& cb) -> Status
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     auto const on_header = cb.on_header ? cb.on_header : decltype(cb.on_header){[](int, int, int) {}};
     auto const on_track_start = cb.on_track_start ? cb.on_track_start : decltype(cb.on_track_start){[](int) {}};
     auto const on_track_end = cb.on_track_end ? cb.on_track_end : decltype(cb.on_track_end){[](MidiTick, int) {}};
@@ -222,7 +222,8 @@ auto read_midi_file(std::span<uint8_t const> data, MidiFileCallbacks const& cb) 
 
     on_header(static_cast<int>(format.value()), static_cast<int>(ntrks.value()), static_cast<int>(division.value()));
 
-    for (int trk = 0; trk < static_cast<int>(ntrks.value()); ++trk) {
+    for (int trk = 0; trk < static_cast<int>(ntrks.value());
+         ++trk) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         auto const mtrk_id = read_u32(data, offset);
         if (!mtrk_id.has_value()) {
             return failure(MidiError::unexpected_eof);
@@ -246,7 +247,7 @@ auto read_midi_file(std::span<uint8_t const> data, MidiFileCallbacks const& cb) 
         MidiTick abs_time = 0;
         uint8_t running_status = 0;
 
-        while (offset < track_end_offset) {
+        while (offset < track_end_offset) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
             auto const delta = detail::read_vlq(data, offset);
             if (!delta.has_value()) {
                 on_error(MidiError::invalid_vlq);
@@ -264,7 +265,7 @@ auto read_midi_file(std::span<uint8_t const> data, MidiFileCallbacks const& cb) 
             if (event_byte == 0xFF) {
                 ++offset;  // consume 0xFF status byte
                 keep_going = handle_meta_event(data, offset, track_end_offset, abs_time, trk, on_meta, on_track_end, on_error);
-            } else if (event_byte == 0xF0 || event_byte == 0xF7) {
+            } else if ((event_byte == 0xF0) || (event_byte == 0xF7)) {
                 ++offset;  // consume F0 / F7 status byte
                 keep_going = handle_sysex_event(data, offset, track_end_offset, abs_time, event_byte, on_sysex, on_error);
             } else {

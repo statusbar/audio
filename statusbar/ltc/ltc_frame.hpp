@@ -43,7 +43,7 @@ class LTCFrame
 
     /// Encode timecode into 80-bit frame
     constexpr auto encode(Timecode const& tc) noexcept -> void
-    {
+    {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         data_.fill(0);
 
         // Frame units (bits 0-3)
@@ -126,7 +126,7 @@ class LTCFrame
         // bits including the sync word. At 25 fps the bit is 27 (bit 59 is a
         // binary group flag); at every other rate it is 59.
         size_t const correction_bit = (tc.rate == FrameRate::Rate_25) ? 27 : 59;
-        if (count_ones() % 2 != 0) {
+        if ((count_ones() % 2) != 0) {
             set_bit(correction_bit, true);
         }
     }

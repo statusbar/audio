@@ -176,7 +176,7 @@ TEST(bw64_reader, reads_back_what_the_writer_wrote)
     // The second float of the data is the second sample written, 0.001.
     float second = 0.0F;
     std::memcpy(&second, info->data.data() + 4, sizeof(second));
-    EXPECT_TRUE(second > 0.0009F && second < 0.0011F);
+    EXPECT_TRUE((second > 0.0009F) && (second < 0.0011F));
 }
 
 TEST(bw64_reader, plain_riff_pcm16)

@@ -414,7 +414,7 @@ TEST(dsp_math_float, count_zero_crossings_float)
 
     // 100Hz sine wave in 0.1 seconds (4800 samples at 48kHz) should have
     // approximately 10 full cycles = 20 zero crossings
-    EXPECT_TRUE(crossings >= 18 && crossings <= 22);
+    EXPECT_TRUE((crossings >= 18) && (crossings <= 22));
 }
 
 // Main test runner function required bycreate_test_sourcelist =====

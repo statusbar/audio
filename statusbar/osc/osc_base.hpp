@@ -81,10 +81,10 @@ struct NtpTimetag
     [[nodiscard]] static constexpr auto immediate() noexcept -> NtpTimetag { return NtpTimetag{0, 1}; }
 
     /// Check if this is the "immediately" timetag
-    [[nodiscard]] constexpr auto is_immediate() const noexcept -> bool { return seconds.get() == 0 && fraction.get() == 1; }
+    [[nodiscard]] constexpr auto is_immediate() const noexcept -> bool { return (seconds.get() == 0) && (fraction.get() == 1); }
 
     /// Check if this is a zero timetag
-    [[nodiscard]] constexpr auto is_zero() const noexcept -> bool { return seconds.get() == 0 && fraction.get() == 0; }
+    [[nodiscard]] constexpr auto is_zero() const noexcept -> bool { return (seconds.get() == 0) && (fraction.get() == 0); }
 
     /// Get seconds value
     [[nodiscard]] constexpr auto get_seconds() const noexcept -> uint32_t { return seconds.get(); }

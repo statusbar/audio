@@ -268,7 +268,7 @@ TEST(mock_output, manual_steps_run_on_the_callers_thread)
     bool same_thread = true;
     float next = 0.0F;
     auto result = stream.start([&](AudioCallbackParamsFloat const& params) -> statusbar::Status {
-        same_thread = same_thread && std::this_thread::get_id() == caller;
+        same_thread = same_thread && (std::this_thread::get_id() == caller);
         for (float& sample : params.output_buffers[0].sample) {
             sample = next;
             next += 1.0F;
@@ -441,7 +441,7 @@ TEST(mock_input, sine_wave_generator)
     stream.wait_until_stopped();
 
     // Peak should be close to amplitude (0.8)
-    EXPECT_TRUE(peak.load() > 0.7f && peak.load() <= 0.8f);
+    EXPECT_TRUE((peak.load() > 0.7f) && (peak.load() <= 0.8f));
 }
 
 // MockStreamFactory tests

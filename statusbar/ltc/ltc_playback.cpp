@@ -29,24 +29,24 @@ namespace statusbar::ltc {
 //
 
 auto parse_time_offset(std::string_view str) noexcept -> std::optional<int32_t>
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     // Expected format: HH:MM:SS (8 characters)
     if (str.length() != 8) {
         return std::nullopt;
     }
 
-    if (str[2] != ':' || str[5] != ':') {
+    if ((str[2] != ':') || (str[5] != ':')) {
         return std::nullopt;
     }
 
-    auto is_ascii_digit = [](char c) -> bool { return c >= '0' && c <= '9'; };
+    auto is_ascii_digit = [](char c) -> bool { return (c >= '0') && (c <= '9'); };
     auto parse_two_digits = [&is_ascii_digit](std::string_view s, size_t pos) -> std::optional<int32_t> {
-        if (pos + 2 > s.length()) {
+        if ((pos + 2) > s.length()) {
             return std::nullopt;
         }
         char const c1 = s[pos];
         char const c2 = s[pos + 1];
-        if (!is_ascii_digit(c1) || !is_ascii_digit(c2)) {
+        if ((!is_ascii_digit(c1)) || (!is_ascii_digit(c2))) {
             return std::nullopt;
         }
         return ((c1 - '0') * 10) + (c2 - '0');
@@ -55,11 +55,11 @@ auto parse_time_offset(std::string_view str) noexcept -> std::optional<int32_t>
     auto const h = parse_two_digits(str, 0);
     auto const m = parse_two_digits(str, 3);
     auto const s = parse_two_digits(str, 6);
-    if (!h.has_value() || !m.has_value() || !s.has_value()) {
+    if ((!h.has_value()) || (!m.has_value()) || (!s.has_value())) {
         return std::nullopt;
     }
 
-    auto const is_valid_hms = [](int32_t hh, int32_t mm, int32_t ss) { return hh <= 23 && mm <= 59 && ss <= 59; };
+    auto const is_valid_hms = [](int32_t hh, int32_t mm, int32_t ss) { return (hh <= 23) && (mm <= 59) && (ss <= 59); };
     if (!is_valid_hms(*h, *m, *s)) {
         return std::nullopt;
     }
@@ -213,7 +213,7 @@ auto process_servo_callback(
     state.total_samples_generated.fetch_add(params.output_buffers[0].sample.size(), std::memory_order_relaxed);
 
     // Check if 1 second has elapsed since last update
-    if (current_epoch - state.last_update_epoch >= 1.0) {
+    if ((current_epoch - state.last_update_epoch) >= 1.0) {
         update_servo_from_clock(state, local_time, millis, current_epoch);
     }
     publish_servo(state);
@@ -250,7 +250,7 @@ auto process_fixed_callback(FixedPlaybackState& state, audio::AudioCallbackParam
 
     for (size_t i = 0; i < frames; ++i) {
         // Generate new frame if needed
-        if (state.frame_position == 0 || state.frame_buffer.empty()) {
+        if ((state.frame_position == 0) || state.frame_buffer.empty()) {
             if (state.frames_generated.load(std::memory_order_relaxed) >= state.total_frames) {
                 // Duration reached - fill rest with silence and signal completion
                 state.set_finished(true);

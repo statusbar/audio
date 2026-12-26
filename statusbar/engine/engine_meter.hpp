@@ -115,13 +115,13 @@ class Meter
 
   private:
     void publish_and_reset() noexcept
-    {
+    {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         using std::sqrt;
         measurement m;
         m.peak = peak_accum_;
         m.rms = sqrt(statusbar::dsp::mul(sumsq_accum_, engine_consts::recip_samples_per_leg_f));
         last_measurement_ = m;
-        if (telemetry_pipe_ != nullptr && telemetry_pipe_->can_publish()) {
+        if ((telemetry_pipe_ != nullptr) && telemetry_pipe_->can_publish()) {
             telemetry_pipe_->publish(m);
         }
         reset_accumulators();

@@ -52,7 +52,7 @@ auto AudioPresentationQueueBase::can_write(int64_t start_time, size_t frame_coun
     }
     int64_t const center = center_time_.load(std::memory_order_acquire);
     int64_t const end_time = start_time + static_cast<int64_t>(frame_count) - 1;
-    return start_time >= center && end_time < center + static_cast<int64_t>(capacity_);
+    return (start_time >= center) && (end_time < (center + static_cast<int64_t>(capacity_)));
 }
 
 auto AudioPresentationQueueBase::load_center_time_acquire() const noexcept -> int64_t
@@ -80,13 +80,13 @@ void AudioPresentationQueueBase::store_center_time_release(int64_t value) noexce
 RingIndex::RingIndex(size_t const capacity) noexcept
     : capacity_{static_cast<int64_t>(capacity == 0 ? 1 : capacity)}
     , mask_{capacity == 0 ? 0U : static_cast<uint64_t>(capacity) - 1U}
-    , masked_{capacity == 0 || (capacity & (capacity - 1U)) == 0}
+    , masked_{(capacity == 0) || ((capacity & (capacity - 1U)) == 0)}
 {}
 
 auto AudioPresentationQueueBase::is_time_in_range(int64_t time) const noexcept -> bool
 {
     int64_t const center = center_time_.load(std::memory_order_acquire);
-    return time >= center && time < center + static_cast<int64_t>(capacity_);
+    return (time >= center) && (time < (center + static_cast<int64_t>(capacity_)));
 }
 
 void AudioPresentationQueueBase::init_slot_states(size_t capacity)
@@ -120,8 +120,8 @@ auto AudioPresentationQueueBase::try_acquire_for_write(size_t idx, int64_t time)
     // after its pass); it may be taken over. A sample for the same or a later
     // time is real data: never touch it. Only the producer writes slot times,
     // so its own relaxed read here is current.
-    if (expected != static_cast<uint8_t>(SlotState::Full) ||
-        !stamp_is_before(slot_times_[idx].load(std::memory_order_relaxed), stamp_of(time))) {
+    if ((expected != static_cast<uint8_t>(SlotState::Full)) ||
+        (!stamp_is_before(slot_times_[idx].load(std::memory_order_relaxed), stamp_of(time)))) {
         return false;
     }
     return slot_states_[idx].compare_exchange_strong(

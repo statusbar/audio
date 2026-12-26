@@ -118,7 +118,7 @@ auto expected_samples(FrameRate rate, Timecode start, size_t frames) -> std::vec
 auto first_mismatch(std::vector<float> const& a, std::vector<float> const& b) -> size_t
 {
     size_t i = 0;
-    while (i < a.size() && i < b.size() && a[i] == b[i]) {
+    while ((i < a.size()) && (i < b.size()) && (a[i] == b[i])) {
         ++i;
     }
     return i;

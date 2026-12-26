@@ -328,7 +328,7 @@ TEST(engine_gain_matrix, freezes_on_pipe_miss)
     std::array<std::span<float, 8>, 1> outs{std::span<float, 8>{out0.data(), 8}};
 
     // Two legs back to back, no publish between them.
-    for (size_t i = 0; i < Engine48k::cycles_per_leg * 2; ++i) {
+    for (size_t i = 0; i < (Engine48k::cycles_per_leg * 2); ++i) {
         mix.process_cycle(ins, outs);
     }
     // Coefficients should still be at the primed endpoint (1.0 each).

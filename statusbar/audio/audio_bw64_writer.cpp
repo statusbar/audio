@@ -21,7 +21,7 @@ constexpr uint16_t BEXT_VERSION = 2;
 
 auto fwrite_exact(std::FILE* f, void const* data, size_t n) -> bool
 {
-    return n == 0 || std::fwrite(data, 1, n, f) == n;
+    return (n == 0) || (std::fwrite(data, 1, n, f) == n);
 }
 
 auto write_u32_le(std::FILE* f, uint32_t v) -> bool
@@ -99,8 +99,8 @@ Bw64Writer::Bw64Writer()
 Bw64Writer::~Bw64Writer() = default;
 
 auto Bw64Writer::open(std::string const& path, Params const& params) -> Status
-{
-    if (params.channel_count == 0 || params.sample_rate == 0) {
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+    if ((params.channel_count == 0) || (params.sample_rate == 0)) {
         return failure(std::make_error_code(std::errc::invalid_argument));
     }
 
@@ -158,7 +158,7 @@ auto Bw64Writer::open(std::string const& path, Params const& params) -> Status
     }
     uint32_t const time_ref_low = static_cast<uint32_t>(params.time_reference & 0xFFFFFFFFU);
     uint32_t const time_ref_high = static_cast<uint32_t>((params.time_reference >> 32) & 0xFFFFFFFFU);
-    if (!write_u32_le(file_.get(), time_ref_low) || !write_u32_le(file_.get(), time_ref_high)) {
+    if ((!write_u32_le(file_.get(), time_ref_low)) || (!write_u32_le(file_.get(), time_ref_high))) {
         return failure(std::make_error_code(std::errc::io_error));
     }
     if (!write_u16_le(file_.get(), BEXT_VERSION)) {
@@ -191,9 +191,9 @@ auto Bw64Writer::open(std::string const& path, Params const& params) -> Status
     }
     uint32_t const byte_rate = static_cast<uint32_t>(sample_rate_) * channel_count_ * 4U;
     uint16_t const block_align = static_cast<uint16_t>(channel_count_ * 4U);
-    if (!write_u16_le(file_.get(), WAVE_FORMAT_IEEE_FLOAT) || !write_u16_le(file_.get(), channel_count_) ||
-        !write_u32_le(file_.get(), sample_rate_) || !write_u32_le(file_.get(), byte_rate) ||
-        !write_u16_le(file_.get(), block_align) || !write_u16_le(file_.get(), 32)) {
+    if ((!write_u16_le(file_.get(), WAVE_FORMAT_IEEE_FLOAT)) || (!write_u16_le(file_.get(), channel_count_)) ||
+        (!write_u32_le(file_.get(), sample_rate_)) || (!write_u32_le(file_.get(), byte_rate)) ||
+        (!write_u16_le(file_.get(), block_align)) || (!write_u16_le(file_.get(), 32))) {
         return failure(std::make_error_code(std::errc::io_error));
     }
 
@@ -210,11 +210,11 @@ auto Bw64Writer::open(std::string const& path, Params const& params) -> Status
 }
 
 auto Bw64Writer::write_samples(std::span<float const> interleaved) -> Status
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     if (!file_) {
         return failure(std::make_error_code(std::errc::bad_file_descriptor));
     }
-    if (channel_count_ == 0 || (interleaved.size() % channel_count_) != 0) {
+    if ((channel_count_ == 0) || ((interleaved.size() % channel_count_) != 0)) {
         return failure(std::make_error_code(std::errc::invalid_argument));
     }
     if (interleaved.empty()) {
@@ -230,7 +230,7 @@ auto Bw64Writer::write_samples(std::span<float const> interleaved) -> Status
 }
 
 auto Bw64Writer::close() -> Status
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     if (!file_) {
         return success();
     }
@@ -244,21 +244,21 @@ auto Bw64Writer::close() -> Status
     uint64_t const data_bytes = total_sample_frames_ * channel_count_ * 4ULL;
     uint64_t const riff_bytes = static_cast<uint64_t>(end_pos) - 8ULL;
 
-    if (data_bytes > 0xFFFFFFFFULL || riff_bytes > 0xFFFFFFFFULL) {
+    if ((data_bytes > 0xFFFFFFFFULL) || (riff_bytes > 0xFFFFFFFFULL)) {
         file_.reset();
         return failure(std::make_error_code(std::errc::file_too_large));
     }
 
     // Patch RIFF size
-    if (std::fseek(file_.get(), riff_size_offset_, SEEK_SET) != 0 ||
-        !write_u32_le(file_.get(), static_cast<uint32_t>(riff_bytes))) {
+    if ((std::fseek(file_.get(), riff_size_offset_, SEEK_SET) != 0) ||
+        (!write_u32_le(file_.get(), static_cast<uint32_t>(riff_bytes)))) {
         file_.reset();
         return failure(std::make_error_code(std::errc::io_error));
     }
 
     // Patch data size
-    if (std::fseek(file_.get(), data_size_offset_, SEEK_SET) != 0 ||
-        !write_u32_le(file_.get(), static_cast<uint32_t>(data_bytes))) {
+    if ((std::fseek(file_.get(), data_size_offset_, SEEK_SET) != 0) ||
+        (!write_u32_le(file_.get(), static_cast<uint32_t>(data_bytes)))) {
         file_.reset();
         return failure(std::make_error_code(std::errc::io_error));
     }

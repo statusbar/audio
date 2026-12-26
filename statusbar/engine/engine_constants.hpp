@@ -51,11 +51,11 @@ struct EngineConstants
     static constexpr uint64_t cycle_period_ns = 1'000'000'000ULL / 6000ULL;
 
     static_assert(
-        SampleRateHz % 6000 == 0,
+        (SampleRateHz % 6000) == 0,
         "SampleRate must be a multiple of 6000 Hz so that one cycle "
         "is an integer number of samples (SR/6000)");
     static_assert(
-        samples_per_cycle > 0 && (samples_per_cycle & (samples_per_cycle - 1)) == 0,
+        (samples_per_cycle > 0) && ((samples_per_cycle & (samples_per_cycle - 1)) == 0),
         "samples_per_cycle must be a power of two for SIMD alignment");
     static_assert(
         (samples_per_leg & (samples_per_leg - 1)) == 0,

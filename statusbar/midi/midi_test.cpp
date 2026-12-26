@@ -293,7 +293,7 @@ TEST(midi_meta, tempo_interpretation)
     EXPECT_EQ(us.value(), uint32_t{500000});
     auto const bpm = ev.tempo_bpm();
     EXPECT_TRUE(bpm.has_value());
-    EXPECT_TRUE(bpm.value() > 119.9f && bpm.value() < 120.1f);
+    EXPECT_TRUE((bpm.value() > 119.9f) && (bpm.value() < 120.1f));
 }
 
 TEST(midi_meta, tempo_wrong_size)
@@ -764,7 +764,7 @@ TEST(midi_file_read, type1_tempo_meta)
     };
 
     EXPECT_TRUE(is_success(read_midi_file(std::span<uint8_t const>(type1_midi), cb)));
-    EXPECT_TRUE(bpm > 119.9f && bpm < 120.1f);
+    EXPECT_TRUE((bpm > 119.9f) && (bpm < 120.1f));
 }
 
 TEST(midi_file_read, truncated_header)
@@ -996,7 +996,7 @@ TEST(midi_file_write, type1_multitrack_roundtrip)
     EXPECT_TRUE(is_success(result));
     EXPECT_EQ(fmt, 1);
     EXPECT_EQ(ntrks, 2);
-    EXPECT_TRUE(bpm > 119.9f && bpm < 120.1f);
+    EXPECT_TRUE((bpm > 119.9f) && (bpm < 120.1f));
     EXPECT_EQ(msg_count, 2);
 }
 
@@ -1023,7 +1023,7 @@ TEST(midi_file_write, tempo_convenience)
         }
     };
     EXPECT_TRUE(is_success(read_midi_file(buf.get_span(), cb)));
-    EXPECT_TRUE(bpm > 119.9f && bpm < 120.1f);
+    EXPECT_TRUE((bpm > 119.9f) && (bpm < 120.1f));
 }
 
 TEST(midi_file_write, time_signature_convenience)

@@ -34,7 +34,7 @@ namespace {
 
 [[nodiscard]] auto same_time_of_day(std::tm const& a, std::tm const& b) -> bool
 {
-    return a.tm_hour == b.tm_hour && a.tm_min == b.tm_min && a.tm_sec == b.tm_sec;
+    return (a.tm_hour == b.tm_hour) && (a.tm_min == b.tm_min) && (a.tm_sec == b.tm_sec);
 }
 
 /// local_time_from_epoch agrees with localtime_r at the instant it is told.
@@ -118,7 +118,7 @@ static_assert([]() constexpr {
     LTCFrame frame{Timecode{.hours = 0, .minutes = 0, .seconds = 0, .frames = 0, .rate = FrameRate::Rate_30_NDF}};
     auto data = frame.data();
     // Sync word is in bytes 8-9 (bits 64-79), LSB first: 0xFC, 0xBF
-    return data[8] == 0xFC && data[9] == 0xBF;
+    return (data[8] == 0xFC) && (data[9] == 0xBF);
 }());
 
 // Timecode validation tests
@@ -733,7 +733,7 @@ auto total_samples_over(Generator& gen, size_t frames) -> size_t
     size_t total = 0;
     for (size_t i = 0; i < frames; ++i) {
         gen.generate_frame(tc, samples);
-        EXPECT_TRUE(samples.size() == gen.samples_per_frame() || samples.size() + 1 == gen.samples_per_frame());
+        EXPECT_TRUE((samples.size() == gen.samples_per_frame()) || ((samples.size() + 1) == gen.samples_per_frame()));
         total += samples.size();
         tc.increment_frame();
     }
@@ -814,7 +814,7 @@ TEST(generator, output_range)
     // With rise/fall time, samples should be in range [-1.0, +1.0]
     // (not just the exact endpoints)
     for (float sample : samples) {
-        EXPECT_TRUE(sample >= -1.0f && sample <= 1.0f);
+        EXPECT_TRUE((sample >= -1.0f) && (sample <= 1.0f));
     }
 }
 
@@ -832,7 +832,7 @@ TEST(generator, transitions)
     // Count samples that are clearly in transition (not at exact endpoints)
     size_t transition_samples = 0;
     for (float sample : samples) {
-        if (sample > -0.99f && sample < 0.99f) {
+        if ((sample > -0.99f) && (sample < 0.99f)) {
             ++transition_samples;
         }
     }
@@ -880,11 +880,11 @@ TEST(generator, rise_time)
     bool found_intermediate_value = false;
     for (float sample : samples) {
         // Look for samples that are clearly in transition (not near the endpoints)
-        if (sample > -0.9f && sample < -0.1f) {
+        if ((sample > -0.9f) && (sample < -0.1f)) {
             found_intermediate_value = true;
             break;
         }
-        if (sample > 0.1f && sample < 0.9f) {
+        if ((sample > 0.1f) && (sample < 0.9f)) {
             found_intermediate_value = true;
             break;
         }
@@ -914,19 +914,19 @@ TEST(generator, samples_per_bit_accessor)
     // samples_per_bit = 1600 / 80 = 20
     Generator gen_30(Generator::SampleRate::Rate_48000, FrameRate::Rate_30_NDF);
     double spb_30 = gen_30.samples_per_bit();
-    EXPECT_TRUE(spb_30 > 19.9 && spb_30 < 20.1);
+    EXPECT_TRUE((spb_30 > 19.9) && (spb_30 < 20.1));
 
     // 24 fps at 48kHz: 80 bits per frame, 2000 samples per frame
     // samples_per_bit = 2000 / 80 = 25
     Generator gen_24(Generator::SampleRate::Rate_48000, FrameRate::Rate_24);
     double spb_24 = gen_24.samples_per_bit();
-    EXPECT_TRUE(spb_24 > 24.9 && spb_24 < 25.1);
+    EXPECT_TRUE((spb_24 > 24.9) && (spb_24 < 25.1));
 
     // 29.97 fps at 48kHz: different calculation due to fractional rate
     Generator gen_29_97(Generator::SampleRate::Rate_48000, FrameRate::Rate_29_97_DF);
     double spb_29_97 = gen_29_97.samples_per_bit();
     // 48000 / (80 * 29.97) ≈ 20.02
-    EXPECT_TRUE(spb_29_97 > 20.0 && spb_29_97 < 20.1);
+    EXPECT_TRUE((spb_29_97 > 20.0) && (spb_29_97 < 20.1));
 }
 
 // Servo generator tests
@@ -1068,13 +1068,13 @@ TEST(servo, anti_windup_recovers_quickly)
     for (int i = 0; i < 100; ++i) {
         servo.update_timing(1.0, 0.0);  // huge positive error → saturates high
     }
-    EXPECT_TRUE(servo.phase_adjustment() >= 1.001 - 1e-9);
+    EXPECT_TRUE(servo.phase_adjustment() >= (1.001 - 1e-9));
 
     // Reverse the error; a wound-up integrator would keep the output pinned high.
     servo.update_timing(0.0, 1.0);
     EXPECT_TRUE(servo.phase_adjustment() < 1.001);
     servo.update_timing(0.0, 1.0);
-    EXPECT_TRUE(servo.phase_adjustment() <= 0.999 + 1e-9);
+    EXPECT_TRUE(servo.phase_adjustment() <= (0.999 + 1e-9));
 }
 
 TEST(servo, get_samples_preserves_subsample_phase)
@@ -1107,7 +1107,7 @@ TEST(servo_interpolate, within_bounds)
     EXPECT_EQ(interpolate_sample(buf, 2.0), 2.0f);
     // Fractional interpolation
     float mid = interpolate_sample(buf, 0.5);
-    EXPECT_TRUE(mid > 0.49f && mid < 0.51f);
+    EXPECT_TRUE((mid > 0.49f) && (mid < 0.51f));
 }
 
 TEST(servo_interpolate, last_sample)
@@ -1274,7 +1274,7 @@ TEST(playback, fixed_callback_completion)
     auto result = process_fixed_callback(state, params);
 
     // Either this call or a subsequent one should complete
-    while (!state.is_finished() && result.has_value()) {
+    while ((!state.is_finished()) && result.has_value()) {
         result = process_fixed_callback(state, params);
     }
 
@@ -1303,7 +1303,7 @@ TEST(playback, fixed_callback_timecode_advancement)
 
     // Timecode should have advanced
     EXPECT_TRUE(state.frames_generated.load() > 0);
-    EXPECT_TRUE(state.current_tc.frames > 0 || state.current_tc.seconds > 0);
+    EXPECT_TRUE((state.current_tc.frames > 0) || (state.current_tc.seconds > 0));
 }
 
 TEST(playback, fixed_callback_publishes_the_timecode)
@@ -1373,7 +1373,7 @@ TEST(playback, fixed_callback_output_in_range)
 
     // All samples should be in valid range
     for (float sample : output_data) {
-        EXPECT_TRUE(sample >= -1.0f && sample <= 1.0f);
+        EXPECT_TRUE((sample >= -1.0f) && (sample <= 1.0f));
     }
 }
 
@@ -1517,7 +1517,7 @@ TEST(playback, servo_callback_output_in_range)
 
     // All samples should be in valid range
     for (float sample : output_data) {
-        EXPECT_TRUE(sample >= -1.0f && sample <= 1.0f);
+        EXPECT_TRUE((sample >= -1.0f) && (sample <= 1.0f));
     }
 }
 
@@ -1569,10 +1569,10 @@ TEST(framerate, actual_frame_rate)
 {
     // Check approximate values (floating point comparison)
     double rate_23_976 = actual_frame_rate(FrameRate::Rate_23_976);
-    EXPECT_TRUE(rate_23_976 > 23.97 && rate_23_976 < 23.98);
+    EXPECT_TRUE((rate_23_976 > 23.97) && (rate_23_976 < 23.98));
 
     double rate_29_97 = actual_frame_rate(FrameRate::Rate_29_97_DF);
-    EXPECT_TRUE(rate_29_97 > 29.96 && rate_29_97 < 29.98);
+    EXPECT_TRUE((rate_29_97 > 29.96) && (rate_29_97 < 29.98));
 
     EXPECT_EQ(actual_frame_rate(FrameRate::Rate_24), 24.0);
     EXPECT_EQ(actual_frame_rate(FrameRate::Rate_25), 25.0);
@@ -1727,7 +1727,7 @@ TEST(timecode, frame_count_roundtrip_all_rates)
         Timecode tc1{.hours = 1, .minutes = 30, .seconds = 45, .frames = 10, .rate = rate};
 
         // For drop frame rates at dropped positions, adjust to valid frame
-        if (is_drop_frame(rate) && tc1.seconds == 0 && (tc1.minutes % 10) != 0 && tc1.frames < 2) {
+        if (is_drop_frame(rate) && (tc1.seconds == 0) && ((tc1.minutes % 10) != 0) && (tc1.frames < 2)) {
             tc1.frames = 2;
         }
 
@@ -1777,12 +1777,12 @@ TEST(generator, all_sample_rates)
 
             // The frame is the exact length rounded down or up; never longer
             // than samples_per_frame() (the reservation bound).
-            EXPECT_TRUE(samples.size() == gen.samples_per_frame() || samples.size() + 1 == gen.samples_per_frame());
+            EXPECT_TRUE((samples.size() == gen.samples_per_frame()) || ((samples.size() + 1) == gen.samples_per_frame()));
             EXPECT_TRUE(samples.size() >= static_cast<size_t>(gen.sample_rate() / actual_frame_rate(fr)));
 
             // All samples should be in valid range
             for (float sample : samples) {
-                EXPECT_TRUE(sample >= -1.0f && sample <= 1.0f);
+                EXPECT_TRUE((sample >= -1.0f) && (sample <= 1.0f));
             }
         }
     }

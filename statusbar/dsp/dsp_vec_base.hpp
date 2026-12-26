@@ -163,7 +163,7 @@ class alignas(simd_alignment<T, N>()) SIMDVec
     constexpr SIMDVec(std::initializer_list<value_type> list) noexcept
     {
         size_type n = 0;
-        for (auto it = list.begin(); it != list.end() && n < vector_size; ++it) {
+        for (auto it = list.begin(); (it != list.end()) && (n < vector_size); ++it) {
             item_[n++] = *it;
         }
         // Zero-fill remainder
@@ -1198,14 +1198,14 @@ template <typename T>
 // `!is_same_v<T, Scalar>` constraint — same-type calls go to that
 // overload, mixed-type calls land here.
 template <typename T, typename Scalar>
-    requires(!std::is_same_v<T, Scalar> && !is_simd<T>::value)
+    requires((!std::is_same_v<T, Scalar>) && (!is_simd<T>::value))
 [[nodiscard]] constexpr auto mul(T const& a, Scalar s) noexcept -> T
 {
     return a * static_cast<T>(s);
 }
 
 template <typename T, typename Scalar>
-    requires(!std::is_same_v<T, Scalar> && is_simd<T>::value)
+    requires((!std::is_same_v<T, Scalar>) && is_simd<T>::value)
 [[nodiscard]] constexpr auto mul(T const& a, Scalar s) noexcept -> T
 {
     T r;

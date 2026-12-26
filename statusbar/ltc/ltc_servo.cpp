@@ -18,7 +18,7 @@ auto interpolate_sample(std::span<float const> buffer, double position) noexcept
 
     double const frac = position - static_cast<double>(pos);
 
-    if (pos + 1 < buffer.size()) {
+    if ((pos + 1) < buffer.size()) {
         return (buffer[pos] * (1.0f - static_cast<float>(frac))) + (buffer[pos + 1] * static_cast<float>(frac));
     }
 

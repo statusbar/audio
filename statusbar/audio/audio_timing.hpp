@@ -31,7 +31,7 @@ namespace statusbar::audio {
 /// @return Number of frames (rounded to nearest)
 [[nodiscard]] constexpr auto seconds_to_frames(double const seconds, double const sample_rate) noexcept -> uint64_t
 {
-    if (seconds <= 0.0 || sample_rate <= 0.0) {
+    if ((seconds <= 0.0) || (sample_rate <= 0.0)) {
         return 0;
     }
     return static_cast<uint64_t>(dsp::lround(seconds * sample_rate));
@@ -84,7 +84,7 @@ namespace statusbar::audio {
 /// @return Minimum buffer size in frames (rounded up)
 [[nodiscard]] constexpr auto frames_for_latency_ms(double const target_latency_ms, double const sample_rate) noexcept -> uint32_t
 {
-    if (target_latency_ms <= 0.0 || sample_rate <= 0.0) {
+    if ((target_latency_ms <= 0.0) || (sample_rate <= 0.0)) {
         return 0;
     }
     // Round up to ensure we meet or exceed the target latency

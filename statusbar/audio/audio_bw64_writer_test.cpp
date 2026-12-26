@@ -48,7 +48,7 @@ auto read_file(std::string const& path) -> std::vector<uint8_t>
 [[nodiscard]] auto find_chunk(std::span<uint8_t const> buf, char const* fourcc) -> size_t
 {
     // Search starts after the 12-byte RIFF/WAVE header.
-    for (size_t i = 12; i + 8 <= buf.size();) {
+    for (size_t i = 12; (i + 8) <= buf.size();) {
         if (std::memcmp(&buf[i], fourcc, 4) == 0) {
             return i;
         }

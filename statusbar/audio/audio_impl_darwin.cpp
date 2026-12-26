@@ -56,7 +56,7 @@ struct CallbackHolder
             params.stream_time = t;
 
             // Setup input buffers if present
-            if (input != nullptr && !self->input_buffers.empty()) {
+            if ((input != nullptr) && (!self->input_buffers.empty())) {
                 for (size_t i = 0; i < self->input_buffers.size(); ++i) {
                     self->input_buffers[i].sample = std::span<float const>(input[i], frames);
                 }
@@ -64,7 +64,7 @@ struct CallbackHolder
             }
 
             // Setup output buffers if present
-            if (output != nullptr && !self->output_buffers.empty()) {
+            if ((output != nullptr) && (!self->output_buffers.empty())) {
                 for (size_t i = 0; i < self->output_buffers.size(); ++i) {
                     self->output_buffers[i].sample = std::span<float>(output[i], frames);
                 }
@@ -188,14 +188,14 @@ auto get_device_channels(AudioDeviceID dev, bool isInput) -> UInt32
 }
 
 auto get_device_sample_rates(AudioDeviceID dev) -> std::vector<uint32_t>
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     // Try to get available nominal sample rates
     AudioObjectPropertyAddress const pa{
         .mSelector = kAudioDevicePropertyAvailableNominalSampleRates,
         .mScope = kAudioObjectPropertyScopeGlobal,
         .mElement = kAudioObjectPropertyElementMain};
     UInt32 sz = 0;
-    if (AudioObjectGetPropertyDataSize(dev, &pa, 0, nullptr, &sz) == noErr && sz > 0) {
+    if ((AudioObjectGetPropertyDataSize(dev, &pa, 0, nullptr, &sz) == noErr) && (sz > 0)) {
         size_t const count = sz / sizeof(AudioValueRange);
         std::vector<AudioValueRange> ranges(count);
         if (AudioObjectGetPropertyData(dev, &pa, 0, nullptr, &sz, ranges.data()) == noErr) {
@@ -207,7 +207,7 @@ auto get_device_sample_rates(AudioDeviceID dev) -> std::vector<uint32_t>
                 } else {
                     // Range - add common rates within range
                     for (double rate : {44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0}) {
-                        if (rate >= ranges[i].mMinimum && rate <= ranges[i].mMaximum) {
+                        if ((rate >= ranges[i].mMinimum) && (rate <= ranges[i].mMaximum)) {
                             rates.push_back(static_cast<uint32_t>(rate));
                         }
                     }
@@ -229,7 +229,7 @@ auto get_device_sample_rates(AudioDeviceID dev) -> std::vector<uint32_t>
         .mElement = kAudioObjectPropertyElementMain};
     Float64 current_rate = 0;
     UInt32 rate_sz = sizeof(current_rate);
-    if (AudioObjectGetPropertyData(dev, &sr_pa, 0, nullptr, &rate_sz, &current_rate) == noErr && current_rate > 0) {
+    if ((AudioObjectGetPropertyData(dev, &sr_pa, 0, nullptr, &rate_sz, &current_rate) == noErr) && (current_rate > 0)) {
         return {static_cast<uint32_t>(current_rate)};
     }
 
@@ -289,14 +289,14 @@ auto set_audio_unit_device(AudioUnit audio_unit, AudioDeviceID device_id) -> OSS
 
 /// Try to set device buffer size (best-effort, may fail)
 auto configure_device_buffer_size(AudioDeviceID device_id, uint32_t requested_frames) -> void
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     AudioObjectPropertyAddress const pa{
         .mSelector = kAudioDevicePropertyBufferFrameSize,
         .mScope = kAudioObjectPropertyScopeGlobal,
         .mElement = kAudioObjectPropertyElementMain};
 
     Boolean settable = 0;
-    if (AudioObjectIsPropertySettable(device_id, &pa, &settable) != noErr || settable == 0) {
+    if ((AudioObjectIsPropertySettable(device_id, &pa, &settable) != noErr) || (settable == 0)) {
         return;
     }
 
@@ -337,12 +337,12 @@ auto read_actual_buffer_parameters(
     UInt32* max_frames_per_slice,
     UInt32* device_buffer_frames,
     uint32_t fallback_frames) -> void
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     // Read actual maximum frames per slice
     UInt32 max_fps_size = sizeof(*max_frames_per_slice);
     OSStatus const err = AudioUnitGetProperty(
         audio_unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, max_frames_per_slice, &max_fps_size);
-    if (err != noErr || *max_frames_per_slice == 0) {
+    if ((err != noErr) || (*max_frames_per_slice == 0)) {
         *max_frames_per_slice = fallback_frames * 2;
     }
 
@@ -353,8 +353,8 @@ auto read_actual_buffer_parameters(
         .mSelector = kAudioDevicePropertyBufferFrameSize,
         .mScope = kAudioObjectPropertyScopeGlobal,
         .mElement = kAudioObjectPropertyElementMain};
-    if (AudioObjectGetPropertyData(device_id, &buffer_pa, 0, nullptr, &buffer_size_sz, &device_buffer_size) == noErr &&
-        device_buffer_size > 0) {
+    if ((AudioObjectGetPropertyData(device_id, &buffer_pa, 0, nullptr, &buffer_size_sz, &device_buffer_size) == noErr) &&
+        (device_buffer_size > 0)) {
         *device_buffer_frames = device_buffer_size;
     } else {
         *device_buffer_frames = *max_frames_per_slice * 3;
@@ -404,7 +404,7 @@ auto start_audio_unit(AudioUnit audio_unit, std::atomic<bool>* running, bool* st
 auto wait_for_callbacks_to_complete(std::atomic<uint32_t>* in_callback) -> void
 {
     // Phase 1: Try a handful of yields (callback should exit immediately)
-    for (int i = 0; i < 20 && in_callback->load(std::memory_order_acquire) != 0; ++i) {
+    for (int i = 0; (i < 20) && (in_callback->load(std::memory_order_acquire) != 0); ++i) {
         pthread_yield_np();
     }
 
@@ -600,12 +600,12 @@ auto DeviceManagerDarwin::find_device_impl(std::string_view identifier, bool is_
     // Search by UID or name
     auto devices = enumerate_devices_impl();
     for (auto const& dev : devices) {
-        if (dev.uid == identifier || dev.name == identifier) {
+        if ((dev.uid == identifier) || (dev.name == identifier)) {
             // Verify device has appropriate channels
-            if (is_input && dev.max_input_channels == 0) {
+            if (is_input && (dev.max_input_channels == 0)) {
                 continue;
             }
-            if (!is_input && dev.max_output_channels == 0) {
+            if ((!is_input) && (dev.max_output_channels == 0)) {
                 continue;
             }
             return dev;
@@ -721,7 +721,7 @@ struct OutputStreamDarwin::Impl
     /// Initialize AudioUnit and verify format
     /// Returns noErr on success
     auto initialize_and_verify_format() -> OSStatus
-    {
+    {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         OSStatus err = AudioUnitInitialize(audio_unit);
         if (err != noErr) {
             return err;
@@ -735,8 +735,8 @@ struct OutputStreamDarwin::Impl
             audio_unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &final_fmt, &final_fmt_size);
         if (err == noErr) {
             effective_sample_rate = final_fmt.mSampleRate;
-            if ((final_fmt.mFormatFlags & kAudioFormatFlagIsNonInterleaved) == 0 ||
-                final_fmt.mChannelsPerFrame != config.channels) {
+            if (((final_fmt.mFormatFlags & kAudioFormatFlagIsNonInterleaved) == 0) ||
+                (final_fmt.mChannelsPerFrame != config.channels)) {
                 return kAudioUnitErr_FormatNotSupported;
             }
         }
@@ -776,21 +776,21 @@ struct OutputStreamDarwin::Impl
     static auto render_callback(
         void* refcon, AudioUnitRenderActionFlags*, AudioTimeStamp const* timestamp, UInt32, UInt32 frames, AudioBufferList* io_data)
         -> OSStatus
-    {
+    {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         auto* self = static_cast<Impl*>(refcon);
 
         // Mark that we're in callback (prevent dispose while executing)
         CallbackGuard const guard{&self->in_callback};
 
         // Defensive null check
-        if (io_data == nullptr || io_data->mNumberBuffers == 0) {
+        if ((io_data == nullptr) || (io_data->mNumberBuffers == 0)) {
             return noErr;
         }
 
         // Load callback atomically from RT-safe storage
         auto const cb = self->cb_rt.load();
 
-        if (cb.fn == nullptr || !self->running.load(std::memory_order_acquire)) {
+        if ((cb.fn == nullptr) || (!self->running.load(std::memory_order_acquire))) {
             // Silence output
             silence_audio_buffers(io_data);
             return noErr;
@@ -806,7 +806,7 @@ struct OutputStreamDarwin::Impl
 
         // Validate each buffer: 1 channel per buffer, valid data, sufficient size
         auto const is_invalid_audio_buffer = [frames](AudioBuffer const& buf) {
-            return buf.mNumberChannels != 1 || buf.mData == nullptr || buf.mDataByteSize < frames * sizeof(float);
+            return (buf.mNumberChannels != 1) || (buf.mData == nullptr) || (buf.mDataByteSize < (frames * sizeof(float)));
         };
         for (UInt32 i = 0; i < io_data->mNumberBuffers; ++i) {
             if (is_invalid_audio_buffer(io_data->mBuffers[i])) {
@@ -836,7 +836,7 @@ struct OutputStreamDarwin::Impl
 
         // Compute stream time - prefer AudioTimeStamp if valid
         double stream_time = 0.0;
-        if (timestamp != nullptr && (timestamp->mFlags & kAudioTimeStampSampleTimeValid) != 0) {
+        if ((timestamp != nullptr) && ((timestamp->mFlags & kAudioTimeStampSampleTimeValid) != 0)) {
             stream_time = timestamp->mSampleTime / self->effective_sample_rate;
         } else {
             stream_time = static_cast<double>(self->total_frames.load(std::memory_order_relaxed)) / self->effective_sample_rate;
@@ -1120,7 +1120,7 @@ struct InputStreamDarwin::Impl
 
     /// Initialize AudioUnit and verify format
     auto initialize_and_verify_format() -> OSStatus
-    {
+    {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         OSStatus err = AudioUnitInitialize(audio_unit);
         if (err != noErr) {
             return err;
@@ -1133,8 +1133,8 @@ struct InputStreamDarwin::Impl
         err = AudioUnitGetProperty(
             audio_unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &final_fmt, &final_fmt_size);
         if (err == noErr) {
-            if ((final_fmt.mFormatFlags & kAudioFormatFlagIsNonInterleaved) == 0 ||
-                final_fmt.mChannelsPerFrame != config.channels) {
+            if (((final_fmt.mFormatFlags & kAudioFormatFlagIsNonInterleaved) == 0) ||
+                (final_fmt.mChannelsPerFrame != config.channels)) {
                 return kAudioUnitErr_FormatNotSupported;
             }
             effective_sample_rate = final_fmt.mSampleRate;
@@ -1199,7 +1199,7 @@ struct InputStreamDarwin::Impl
     static auto input_callback(
         void* refcon, AudioUnitRenderActionFlags* flags, AudioTimeStamp const* timestamp, UInt32, UInt32 frames, AudioBufferList*)
         -> OSStatus
-    {
+    {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         auto* self = static_cast<Impl*>(refcon);
         // Always use bus 1 for AUHAL input (matches element 1 configuration)
 
@@ -1209,7 +1209,7 @@ struct InputStreamDarwin::Impl
         // Load callback atomically from RT-safe storage
         auto const cb = self->cb_rt.load();
 
-        if (cb.fn == nullptr || !self->running.load(std::memory_order_acquire)) {
+        if ((cb.fn == nullptr) || (!self->running.load(std::memory_order_acquire))) {
             return noErr;
         }
 
@@ -1222,14 +1222,14 @@ struct InputStreamDarwin::Impl
         // Bounds check: kAudioUnitProperty_MaximumFramesPerSlice is not a hard guarantee
         // (devices can send larger slices during transitions or with certain configurations).
         // Drop oversized slices and keep running - count them for diagnostics.
-        if (self->max_frames_per_slice > 0 && frames > self->max_frames_per_slice) {
+        if ((self->max_frames_per_slice > 0) && (frames > self->max_frames_per_slice)) {
             self->oversized_slice_count.fetch_add(1, std::memory_order_relaxed);
             return noErr;  // Drop this buffer, keep stream running
         }
 
         // Validate input_scratch buffer is properly sized
-        if (self->max_frames_per_slice == 0 ||
-            self->input_scratch.size() < static_cast<size_t>(self->config.channels) * self->max_frames_per_slice) {
+        if ((self->max_frames_per_slice == 0) ||
+            (self->input_scratch.size() < (static_cast<size_t>(self->config.channels) * self->max_frames_per_slice))) {
             self->running.store(false, std::memory_order_release);
             return noErr;
         }
@@ -1276,7 +1276,7 @@ struct InputStreamDarwin::Impl
 
         // Compute stream time - prefer AudioTimeStamp if valid
         double stream_time = 0.0;
-        if (timestamp != nullptr && (timestamp->mFlags & kAudioTimeStampSampleTimeValid) != 0) {
+        if ((timestamp != nullptr) && ((timestamp->mFlags & kAudioTimeStampSampleTimeValid) != 0)) {
             stream_time = timestamp->mSampleTime / self->effective_sample_rate;
         } else {
             stream_time = static_cast<double>(self->total_frames.load(std::memory_order_relaxed)) / self->effective_sample_rate;

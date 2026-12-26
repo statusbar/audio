@@ -81,7 +81,7 @@ struct Ds64
     /// The 64-bit size the table gives a chunk, if it has one.
     [[nodiscard]] auto size_of(std::span<uint8_t const> const id) const noexcept -> std::optional<uint64_t>
     {
-        for (size_t at = 0; at + DS64_ENTRY_SIZE <= table.size(); at += DS64_ENTRY_SIZE) {
+        for (size_t at = 0; (at + DS64_ENTRY_SIZE) <= table.size(); at += DS64_ENTRY_SIZE) {
             if (std::memcmp(table.data() + at, id.data(), 4) == 0) {
                 return le64(table, at + 4);
             }
@@ -97,7 +97,7 @@ struct Ds64
     }
     Ds64 ds64{.riff_size = le64(body, 0), .data_size = le64(body, 8), .sample_count = le64(body, 16)};
     size_t const table_bytes = static_cast<size_t>(le32(body, 24)) * DS64_ENTRY_SIZE;
-    if (DS64_FIXED_SIZE + table_bytes > body.size()) {
+    if ((DS64_FIXED_SIZE + table_bytes) > body.size()) {
         return malformed();
     }
     ds64.table = body.subspan(DS64_FIXED_SIZE, table_bytes);
@@ -119,7 +119,7 @@ struct Ds64
                 return std::nullopt;
         }
     }
-    if (tag == WAVE_FORMAT_IEEE_FLOAT && bits == 32) {
+    if ((tag == WAVE_FORMAT_IEEE_FLOAT) && (bits == 32)) {
         return Bw64Sample::float32;
     }
     return std::nullopt;
@@ -136,7 +136,7 @@ void read_extensible_fields(std::span<uint8_t const> const body, Bw64Format& f) 
 /// The WAVE_FORMAT_EXTENSIBLE tail: wValidBitsPerSample, dwChannelMask, SubFormat.
 [[nodiscard]] auto parse_extensible(std::span<uint8_t const> const body, Bw64Format& f) noexcept -> Status
 {
-    if (body.size() < FMT_EXTENSIBLE_SIZE || le16(body, 16) < 22) {
+    if ((body.size() < FMT_EXTENSIBLE_SIZE) || (le16(body, 16) < 22)) {
         return malformed();
     }
     if (std::memcmp(body.data() + 26, SUBFORMAT_TAIL.data(), SUBFORMAT_TAIL.size()) != 0) {
@@ -176,8 +176,8 @@ void read_extensible_fields(std::span<uint8_t const> const body, Bw64Format& f) 
         return unsupported();
     }
     f.sample = *sample;
-    bool const consistent = f.channels != 0 && f.sample_rate != 0 && f.valid_bits != 0 && f.valid_bits <= f.bits_per_sample &&
-        f.block_align == f.channels * (f.bits_per_sample / 8);
+    bool const consistent = (f.channels != 0) && (f.sample_rate != 0) && (f.valid_bits != 0) &&
+        (f.valid_bits <= f.bits_per_sample) && (f.block_align == (f.channels * (f.bits_per_sample / 8)));
     return consistent ? success() : malformed();
 }
 
@@ -252,7 +252,7 @@ class Walk
 
 auto Walk::header() noexcept -> Status
 {
-    if (file_.size() < 12 || !fourcc_is(file_, 8, "WAVE")) {
+    if ((file_.size() < 12) || (!fourcc_is(file_, 8, "WAVE"))) {
         return malformed();
     }
     if (fourcc_is(file_, 0, "RIFF")) {
@@ -270,7 +270,7 @@ auto Walk::header() noexcept -> Status
 
 auto Walk::next_chunk() noexcept -> std::optional<Chunk>
 {
-    if (pos_ + 8 > file_.size()) {
+    if ((pos_ + 8) > file_.size()) {
         return std::nullopt;
     }
     Chunk c{.id = file_.subspan(pos_, 4), .body_offset = pos_ + 8};
@@ -329,7 +329,7 @@ auto Walk::take(Chunk const& c) noexcept -> Status
     }
     // Every chunk but data has to be there whole; a RF64 size that overflows
     // size_t can only be past the end as well.
-    if (c.size > file_.size() - c.body_offset) {
+    if (c.size > (file_.size() - c.body_offset)) {
         return malformed();
     }
     return take_whole(c);
@@ -337,7 +337,7 @@ auto Walk::take(Chunk const& c) noexcept -> Status
 
 auto Walk::finish() noexcept -> StatusValue<Bw64Info>
 {
-    if (!have_fmt_ || !have_data_) {
+    if ((!have_fmt_) || (!have_data_)) {
         return malformed();
     }
     if (auto const st = check_fmt(info_.format); !st) {
@@ -356,7 +356,7 @@ auto Walk::run() noexcept -> StatusValue<Bw64Info>
         if (auto const st = take(*c); !st) {
             return failure(st.error());
         }
-        if (fourcc_is(c->id, 0, "data") && !info_.complete()) {
+        if (fourcc_is(c->id, 0, "data") && (!info_.complete())) {
             break;  // cut short: nothing can follow in the span
         }
         pos_ = c->body_offset + static_cast<size_t>(c->size) + (c->size & 1U);  // chunks are word-aligned

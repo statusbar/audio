@@ -10,7 +10,7 @@ namespace statusbar::audio {
 auto MockDeviceProvider::default_input_device() -> std::optional<DeviceInfo>
 {
     for (auto const& device : devices_) {
-        if (device.uid == default_input_uid_ && device.max_input_channels > 0) {
+        if ((device.uid == default_input_uid_) && (device.max_input_channels > 0)) {
             return device;
         }
     }
@@ -26,7 +26,7 @@ auto MockDeviceProvider::default_input_device() -> std::optional<DeviceInfo>
 auto MockDeviceProvider::default_output_device() -> std::optional<DeviceInfo>
 {
     for (auto const& device : devices_) {
-        if (device.uid == default_output_uid_ && device.max_output_channels > 0) {
+        if ((device.uid == default_output_uid_) && (device.max_output_channels > 0)) {
             return device;
         }
     }
@@ -46,12 +46,12 @@ auto MockDeviceProvider::find_device(std::string_view const identifier, bool con
     }
 
     for (auto const& device : devices_) {
-        if (device.uid == identifier || device.name == identifier) {
+        if ((device.uid == identifier) || (device.name == identifier)) {
             // Check if device has appropriate channels
-            if (is_input && device.max_input_channels > 0) {
+            if (is_input && (device.max_input_channels > 0)) {
                 return device;
             }
-            if (!is_input && device.max_output_channels > 0) {
+            if ((!is_input) && (device.max_output_channels > 0)) {
                 return device;
             }
         }
@@ -194,7 +194,7 @@ auto MockOutputStream::has_output() const -> bool
 auto MockOutputStream::step(size_t const periods) -> size_t
 {
     size_t done = 0;
-    while (done < periods && running_ && run_period()) {
+    while ((done < periods) && running_ && run_period()) {
         ++done;
     }
     return done;
@@ -209,7 +209,7 @@ void MockOutputStream::allocate_period_buffers()
 
 auto MockOutputStream::run_period() -> bool
 {
-    if (mock_config_.max_callbacks > 0 && callback_count_ >= mock_config_.max_callbacks) {
+    if ((mock_config_.max_callbacks > 0) && (callback_count_ >= mock_config_.max_callbacks)) {
         running_ = false;
         return false;
     }
@@ -381,7 +381,7 @@ void MockInputStream::stop()
 }
 
 auto MockInputStream::simulation_loop() -> void
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     uint32_t const frames_per_callback = mock_config_.callback_frames > 0 ? mock_config_.callback_frames : config_.buffer_frames;
 
     // Allocate scratch buffers
@@ -394,8 +394,8 @@ auto MockInputStream::simulation_loop() -> void
     double const sample_rate = static_cast<double>(static_cast<uint32_t>(config_.sample_rate));
     auto callback_interval = std::chrono::microseconds(static_cast<long long>(frames_per_callback / sample_rate * 1000000.0));
 
-    while (running_) {
-        if (mock_config_.max_callbacks > 0 && callback_count_ >= mock_config_.max_callbacks) {
+    while (running_) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
+        if ((mock_config_.max_callbacks > 0) && (callback_count_ >= mock_config_.max_callbacks)) {
             running_ = false;
             break;
         }
@@ -407,7 +407,7 @@ auto MockInputStream::simulation_loop() -> void
             break;
         }
 
-        if (!input_buffers_.empty() && !input_buffers_[0].empty()) {
+        if ((!input_buffers_.empty()) && (!input_buffers_[0].empty())) {
             input_position_ = (input_position_ + frames_per_callback) % input_buffers_[0].size();
         }
 
@@ -427,7 +427,7 @@ void MockInputStream::fill_input_buffers(std::vector<float*>& in_ptrs, std::vect
         float* buf = scratch.data() + (static_cast<size_t>(ch) * frames);
         in_ptrs[ch] = buf;
 
-        if (ch < input_buffers_.size() && !input_buffers_[ch].empty()) {
+        if ((ch < input_buffers_.size()) && (!input_buffers_[ch].empty())) {
             size_t const input_size = input_buffers_[ch].size();
             for (uint32_t i = 0; i < frames; ++i) {
                 buf[i] = input_buffers_[ch][(input_position_ + i) % input_size];

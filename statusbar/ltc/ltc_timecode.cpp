@@ -15,7 +15,7 @@ namespace statusbar::ltc {
 /// Check if a character is an ASCII digit
 [[nodiscard]] constexpr auto is_ascii_digit(char c) noexcept -> bool
 {
-    return c >= '0' && c <= '9';
+    return (c >= '0') && (c <= '9');
 }
 
 /// Check if two characters are both ASCII digits
@@ -27,13 +27,13 @@ namespace statusbar::ltc {
 /// Check if the frame rate string matches 29.97 NDF variants
 [[nodiscard]] auto is_frame_rate_29_97_ndf(std::string_view str) noexcept -> bool
 {
-    return str == "29.97" || str == "29.97ndf" || str == "29.97NDF";
+    return (str == "29.97") || (str == "29.97ndf") || (str == "29.97NDF");
 }
 
 /// Check if the frame rate string matches 30 NDF variants
 [[nodiscard]] auto is_frame_rate_30_ndf(std::string_view str) noexcept -> bool
 {
-    return str == "30" || str == "30ndf" || str == "30NDF";
+    return (str == "30") || (str == "30ndf") || (str == "30NDF");
 }
 
 auto frame_rate_name(FrameRate rate) -> std::string
@@ -58,7 +58,7 @@ auto frame_rate_name(FrameRate rate) -> std::string
 }
 
 auto parse_frame_rate(std::string_view str) noexcept -> std::optional<FrameRate>
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     if (str == "23.976") {
         return FrameRate::Rate_23_976;
     }
@@ -68,13 +68,13 @@ auto parse_frame_rate(std::string_view str) noexcept -> std::optional<FrameRate>
     if (str == "25") {
         return FrameRate::Rate_25;
     }
-    if (str == "29.97df" || str == "29.97DF") {
+    if ((str == "29.97df") || (str == "29.97DF")) {
         return FrameRate::Rate_29_97_DF;
     }
     if (is_frame_rate_29_97_ndf(str)) {
         return FrameRate::Rate_29_97_NDF;
     }
-    if (str == "30df" || str == "30DF") {
+    if ((str == "30df") || (str == "30DF")) {
         return FrameRate::Rate_30_DF;
     }
     if (is_frame_rate_30_ndf(str)) {
@@ -84,21 +84,21 @@ auto parse_frame_rate(std::string_view str) noexcept -> std::optional<FrameRate>
 }
 
 auto Timecode::from_string(std::string_view str, FrameRate frame_rate) noexcept -> std::optional<Timecode>
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     // Parse HH:MM:SS:FF or HH:MM:SS;FF format
     if (str.length() != 11) {
         return std::nullopt;
     }
 
-    auto const is_valid_separator = [](char c) noexcept { return c == ':' || c == ';'; };
+    auto const is_valid_separator = [](char c) noexcept { return (c == ':') || (c == ';'); };
     char const sep = str[8];
-    if (str[2] != ':' || str[5] != ':' || !is_valid_separator(sep)) {
+    if ((str[2] != ':') || (str[5] != ':') || (!is_valid_separator(sep))) {
         return std::nullopt;
     }
 
     // Parse each component - manual parsing to avoid exceptions
     auto parse_two_digits = [](std::string_view const s, size_t const pos) -> std::optional<uint8_t> {
-        if (pos + 2 > s.length()) {
+        if ((pos + 2) > s.length()) {
             return std::nullopt;
         }
         char const c1 = s[pos];
@@ -113,7 +113,7 @@ auto Timecode::from_string(std::string_view str, FrameRate frame_rate) noexcept 
     auto const m = parse_two_digits(str, 3);
     auto const s = parse_two_digits(str, 6);
     auto const f = parse_two_digits(str, 9);
-    if (!h.has_value() || !m.has_value() || !s.has_value() || !f.has_value()) {
+    if ((!h.has_value()) || (!m.has_value()) || (!s.has_value()) || (!f.has_value())) {
         return std::nullopt;
     }
 

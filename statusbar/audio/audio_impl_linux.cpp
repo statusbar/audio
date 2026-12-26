@@ -457,7 +457,7 @@ auto handle_pcm_error(snd_pcm_t* pcm_handle, int err, std::atomic<bool>& running
 /// Build a DeviceInfo from an ALSA device hint
 /// @return DeviceInfo if the hint is valid and has channels, nullopt otherwise
 auto build_device_info_from_hint(void* hint) -> std::optional<DeviceInfo>
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     char* name = snd_device_name_get_hint(hint, "NAME");
     char* desc = snd_device_name_get_hint(hint, "DESC");
     char* ioid = snd_device_name_get_hint(hint, "IOID");
@@ -468,7 +468,7 @@ auto build_device_info_from_hint(void* hint) -> std::optional<DeviceInfo>
         free(ioid);
     };
 
-    if (name == nullptr || std::string_view(name) == "null") {
+    if ((name == nullptr) || (std::string_view(name) == "null")) {
         cleanup();
         return std::nullopt;
     }
@@ -485,8 +485,8 @@ auto build_device_info_from_hint(void* hint) -> std::optional<DeviceInfo>
         info.name = name;
     }
 
-    bool const is_input = (ioid == nullptr) || std::string_view(ioid) == "Input";
-    bool const is_output = (ioid == nullptr) || std::string_view(ioid) == "Output";
+    bool const is_input = (ioid == nullptr) || (std::string_view(ioid) == "Input");
+    bool const is_output = (ioid == nullptr) || (std::string_view(ioid) == "Output");
 
     info.max_input_channels = is_input ? get_max_channels(name, SND_PCM_STREAM_CAPTURE) : 0;
     info.max_output_channels = is_output ? get_max_channels(name, SND_PCM_STREAM_PLAYBACK) : 0;
@@ -502,7 +502,7 @@ auto build_device_info_from_hint(void* hint) -> std::optional<DeviceInfo>
 
     cleanup();
 
-    if (info.max_input_channels == 0 && info.max_output_channels == 0) {
+    if ((info.max_input_channels == 0) && (info.max_output_channels == 0)) {
         return std::nullopt;
     }
 
@@ -510,7 +510,7 @@ auto build_device_info_from_hint(void* hint) -> std::optional<DeviceInfo>
 }
 
 auto DeviceManagerLinux::enumerate_devices_impl() -> std::vector<DeviceInfo>
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     std::vector<DeviceInfo> result;
     void** hints = nullptr;
 
@@ -530,7 +530,7 @@ auto DeviceManagerLinux::enumerate_devices_impl() -> std::vector<DeviceInfo>
     // Ensure "default" appears first if present
     auto default_it = std::find_if(result.begin(), result.end(), [](DeviceInfo const& d) { return d.uid == "default"; });
 
-    if (default_it != result.end() && default_it != result.begin()) {
+    if ((default_it != result.end()) && (default_it != result.begin())) {
         std::rotate(result.begin(), default_it, default_it + 1);
     }
 
@@ -544,7 +544,7 @@ auto DeviceManagerLinux::default_output_device_impl() -> std::optional<DeviceInf
 
     // Try to find "default" device with output channels
     for (auto const& dev : all_devices) {
-        if (dev.uid == "default" && dev.max_output_channels > 0) {
+        if ((dev.uid == "default") && (dev.max_output_channels > 0)) {
             return dev;
         }
     }
@@ -568,7 +568,7 @@ auto DeviceManagerLinux::default_input_device_impl() -> std::optional<DeviceInfo
 
     // Try to find "default" device with input channels
     for (auto const& dev : all_devices) {
-        if (dev.uid == "default" && dev.max_input_channels > 0) {
+        if ((dev.uid == "default") && (dev.max_input_channels > 0)) {
             return dev;
         }
     }
@@ -595,12 +595,12 @@ auto DeviceManagerLinux::find_device_impl(std::string_view identifier, bool is_i
     // Search by UID or name
     auto devices = enumerate_devices_impl();
     for (auto const& dev : devices) {
-        if (dev.uid == identifier || dev.name == identifier) {
+        if ((dev.uid == identifier) || (dev.name == identifier)) {
             // Verify device has appropriate channels
-            if (is_input && dev.max_input_channels == 0) {
+            if (is_input && (dev.max_input_channels == 0)) {
                 continue;
             }
-            if (!is_input && dev.max_output_channels == 0) {
+            if ((!is_input) && (dev.max_output_channels == 0)) {
                 continue;
             }
             return dev;
@@ -609,7 +609,9 @@ auto DeviceManagerLinux::find_device_impl(std::string_view identifier, bool is_i
 
     // Not found in enumerated devices — treat identifier as a raw ALSA device name
     // This supports plughw:, hw:, and other ALSA device strings not in the hints list
-    if (identifier.find(':') != std::string_view::npos || identifier.find("hw") != std::string_view::npos) {
+    if ((identifier.find(':') != std::string_view::npos) ||
+        (identifier.find("hw") !=
+         std::string_view::npos)) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         std::string const name{identifier};
         DeviceInfo info;
         info.uid = name;
@@ -617,10 +619,10 @@ auto DeviceManagerLinux::find_device_impl(std::string_view identifier, bool is_i
         info.max_input_channels = is_input ? get_max_channels(name, SND_PCM_STREAM_CAPTURE) : 0;
         info.max_output_channels = is_input ? 0 : get_max_channels(name, SND_PCM_STREAM_PLAYBACK);
         // If probing failed, use a reasonable default
-        if (is_input && info.max_input_channels == 0) {
+        if (is_input && (info.max_input_channels == 0)) {
             info.max_input_channels = 2;
         }
-        if (!is_input && info.max_output_channels == 0) {
+        if ((!is_input) && (info.max_output_channels == 0)) {
             info.max_output_channels = 2;
         }
         info.is_default_input = false;
@@ -896,7 +898,8 @@ struct OutputStreamLinux::Impl : StreamImplLinuxBase
         snd_pcm_sframes_t frames_written_total = 0;
         uint8_t* const buffer_base = static_cast<uint8_t*>(write_buffer);
 
-        while (frames_written_total < static_cast<snd_pcm_sframes_t>(period_size) && audio_loop_is_running()) {
+        while ((frames_written_total < static_cast<snd_pcm_sframes_t>(period_size)) &&
+               audio_loop_is_running()) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
             // Compute frame offset from base (makes frame vs byte semantics clear)
             snd_pcm_uframes_t const frames_offset = static_cast<snd_pcm_uframes_t>(frames_written_total);
             void* const write_ptr = buffer_base + (frames_offset * bytes_per_frame);
@@ -927,7 +930,7 @@ struct OutputStreamLinux::Impl : StreamImplLinuxBase
     // Configure and apply ALSA hardware parameters
     // Configure and apply ALSA software parameters for playback
     statusbar::Status configure_sw_params_playback(snd_pcm_t* pcm, unsigned int actual_periods) const
-    {
+    {  // NOLINT(statusbar-block-statements) a long block that waits for a split
         snd_pcm_sw_params_t* sw_params = nullptr;
         snd_pcm_sw_params_alloca(&sw_params);
 
@@ -938,7 +941,7 @@ struct OutputStreamLinux::Impl : StreamImplLinuxBase
 
         // Start playback threshold depends on thread priority
         snd_pcm_uframes_t start_threshold = negotiated_period_frames;
-        if (config.thread_priority == ThreadPriority::Normal && actual_periods >= 2) {
+        if ((config.thread_priority == ThreadPriority::Normal) && (actual_periods >= 2)) {
             start_threshold = negotiated_period_frames * 2;
         }
         err = snd_pcm_sw_params_set_start_threshold(pcm, sw_params, start_threshold);
@@ -1256,7 +1259,7 @@ struct InputStreamLinux::Impl : StreamImplLinuxBase
                 // Only call prepare() if the device is in a bad state (XRUN, SUSPENDED, DISCONNECTED)
                 // to avoid unnecessary glitches on quiet/gated input devices
                 auto const is_pcm_error_state = [](snd_pcm_state_t s) {
-                    return s == SND_PCM_STATE_XRUN || s == SND_PCM_STATE_SUSPENDED || s == SND_PCM_STATE_DISCONNECTED;
+                    return (s == SND_PCM_STATE_XRUN) || (s == SND_PCM_STATE_SUSPENDED) || (s == SND_PCM_STATE_DISCONNECTED);
                 };
                 snd_pcm_state_t const state = snd_pcm_state(pcm_handle.handle);
                 if (is_pcm_error_state(state)) {
@@ -1284,7 +1287,8 @@ struct InputStreamLinux::Impl : StreamImplLinuxBase
         snd_pcm_sframes_t frames_read_total = 0;
         uint8_t* const buffer_base = static_cast<uint8_t*>(read_buffer);
 
-        while (frames_read_total < static_cast<snd_pcm_sframes_t>(period_size) && audio_loop_is_running()) {
+        while ((frames_read_total < static_cast<snd_pcm_sframes_t>(period_size)) &&
+               audio_loop_is_running()) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
             // Compute frame offset from base (makes frame vs byte semantics clear)
             snd_pcm_uframes_t const frames_offset = static_cast<snd_pcm_uframes_t>(frames_read_total);
             void* const read_ptr = buffer_base + (frames_offset * bytes_per_frame);

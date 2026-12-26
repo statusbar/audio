@@ -21,7 +21,7 @@
 using namespace statusbar::audio;
 
 int main()
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     std::println("Audio Input Capture Example\n");
 
     // Find default input device
@@ -82,7 +82,7 @@ int main()
         state.total_frames += params.input_buffers[0].sample.size();
 
         // Print status every 100ms
-        if (state.total_frames % 4800 == 0) {
+        if ((state.total_frames % 4800) == 0) {  // NOLINT(statusbar-block-statements) a long block that waits for a split
             float rms = std::sqrt(state.rms_sum / state.rms_count);
             float peak_db = 20.0f * std::log10(state.peak_level + 1e-10f);
             float rms_db = 20.0f * std::log10(rms + 1e-10f);

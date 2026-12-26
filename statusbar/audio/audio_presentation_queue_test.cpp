@@ -62,7 +62,7 @@ TEST(presentation_queue_construct, all_of_its_room_comes_from_its_resource)
         AudioPresentationQueue<float> queue(2, 256, &resource);
         size_t const samples = 2 * 256 * sizeof(float);
         size_t const slots = 256 * AudioPresentationQueueBase::SLOT_OCTETS;
-        EXPECT_TRUE(resource.held >= samples + slots);
+        EXPECT_TRUE(resource.held >= (samples + slots));
         EXPECT_TRUE(queue.write_sample(3, 1, 0.5F));
         EXPECT_EQ(queue.read_sample(3, 1), 0.5F);
     }

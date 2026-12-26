@@ -230,7 +230,7 @@ TEST(osc_process, frequency_accuracy)
     double measured_freq = crossings / 2.0;  // 1 second of samples
 
     // Should be close to 1000 Hz (within 1%)
-    EXPECT_TRUE(std::abs(measured_freq - freq) < freq * 0.01);
+    EXPECT_TRUE(std::abs(measured_freq - freq) < (freq * 0.01));
 }
 
 TEST(osc_process, amplitude_scaling)
@@ -260,7 +260,7 @@ TEST(osc_process, amplitude_scaling)
 
     // RMS should scale with amplitude (approximately 2:1 ratio)
     double ratio = rms2 / rms1;
-    EXPECT_TRUE(ratio > 1.8 && ratio < 2.2);
+    EXPECT_TRUE((ratio > 1.8) && (ratio < 2.2));
 }
 
 // Regression: the resonator must produce the SET amplitude for ANY initial
@@ -290,7 +290,7 @@ TEST(osc_process, unit_amplitude_for_all_phases)
             }
         }
         // Unit-amplitude sine peaks at ~1.0 for every phase.
-        EXPECT_TRUE(peak > 0.95 && peak < 1.05);
+        EXPECT_TRUE((peak > 0.95) && (peak < 1.05));
     }
 }
 
@@ -361,7 +361,7 @@ TEST(osc_process, span_process_in_place)
     // Verify frequency by counting zero crossings
     size_t crossings = count_zero_crossings(std::span<double const>(output));
     double measured_freq = crossings * sample_rate / (2.0 * output.size());
-    EXPECT_TRUE(std::abs(measured_freq - freq) < freq * 0.05);
+    EXPECT_TRUE(std::abs(measured_freq - freq) < (freq * 0.05));
 }
 
 TEST(osc_process, span_process_mix_in_place)

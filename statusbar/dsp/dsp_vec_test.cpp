@@ -21,33 +21,33 @@ static_assert(constants::ten<double>() == 10.0);
 static_assert(constants::twenty_recip<double>() == 0.05);
 
 // Verify pi and its related constants
-static_assert(constants::pi<double>() > 3.14 && constants::pi<double>() < 3.15);
-static_assert(constants::pi_over_two<double>() > 1.57 && constants::pi_over_two<double>() < 1.58);
-static_assert(constants::two_pi<double>() > 6.28 && constants::two_pi<double>() < 6.29);
+static_assert((constants::pi<double>() > 3.14) && (constants::pi<double>() < 3.15));
+static_assert((constants::pi_over_two<double>() > 1.57) && (constants::pi_over_two<double>() < 1.58));
+static_assert((constants::two_pi<double>() > 6.28) && (constants::two_pi<double>() < 6.29));
 
 // Verify e and its related constants
-static_assert(constants::e<double>() > 2.71 && constants::e<double>() < 2.72);
+static_assert((constants::e<double>() > 2.71) && (constants::e<double>() < 2.72));
 
 // Verify sqrt_2
-static_assert(constants::sqrt_2<double>() > 1.41 && constants::sqrt_2<double>() < 1.42);
-static_assert(constants::sqrt_2_recip<double>() > 0.70 && constants::sqrt_2_recip<double>() < 0.71);
+static_assert((constants::sqrt_2<double>() > 1.41) && (constants::sqrt_2<double>() < 1.42));
+static_assert((constants::sqrt_2_recip<double>() > 0.70) && (constants::sqrt_2_recip<double>() < 0.71));
 
 // Verify reciprocal relationships at compile time
-static_assert(constants::pi<double>() * constants::pi_recip<double>() > 0.999);
-static_assert(constants::pi<double>() * constants::pi_recip<double>() < 1.001);
-static_assert(constants::e<double>() * constants::e_recip<double>() > 0.999);
-static_assert(constants::e<double>() * constants::e_recip<double>() < 1.001);
-static_assert(constants::two_pi<double>() * constants::two_pi_recip<double>() > 0.999);
-static_assert(constants::two_pi<double>() * constants::two_pi_recip<double>() < 1.001);
+static_assert((constants::pi<double>() * constants::pi_recip<double>()) > 0.999);
+static_assert((constants::pi<double>() * constants::pi_recip<double>()) < 1.001);
+static_assert((constants::e<double>() * constants::e_recip<double>()) > 0.999);
+static_assert((constants::e<double>() * constants::e_recip<double>()) < 1.001);
+static_assert((constants::two_pi<double>() * constants::two_pi_recip<double>()) > 0.999);
+static_assert((constants::two_pi<double>() * constants::two_pi_recip<double>()) < 1.001);
 
 // Verify sample rate reciprocals
-static_assert(constants::recip_48k<double>() > 2.08e-5 && constants::recip_48k<double>() < 2.09e-5);
-static_assert(constants::recip_96k<double>() > 1.04e-5 && constants::recip_96k<double>() < 1.05e-5);
+static_assert((constants::recip_48k<double>() > 2.08e-5) && (constants::recip_48k<double>() < 2.09e-5));
+static_assert((constants::recip_96k<double>() > 1.04e-5) && (constants::recip_96k<double>() < 1.05e-5));
 
 // Verify float versions work the same
 static_assert(constants::zero<float>() == 0.0f);
 static_assert(constants::one<float>() == 1.0f);
-static_assert(constants::pi<float>() > 3.14f && constants::pi<float>() < 3.15f);
+static_assert((constants::pi<float>() > 3.14f) && (constants::pi<float>() < 3.15f));
 
 // Note: approx_equal uses std::abs which is not constexpr in all compilers,
 // so we verify it at runtime instead of via static_assert
@@ -2184,34 +2184,34 @@ TEST(dsp_constants_rt, double_constants)
     EXPECT_TRUE(approx_equal(twenty_recip, 0.05, 1e-12));
 
     double volatile pi_over_two = constants::pi_over_two<double>();
-    EXPECT_TRUE(pi_over_two > 1.57 && pi_over_two < 1.58);
+    EXPECT_TRUE((pi_over_two > 1.57) && (pi_over_two < 1.58));
 
     double volatile e_val = constants::e<double>();
-    EXPECT_TRUE(e_val > 2.71 && e_val < 2.72);
+    EXPECT_TRUE((e_val > 2.71) && (e_val < 2.72));
 
     double volatile sqrt2_recip = constants::sqrt_2_recip<double>();
-    EXPECT_TRUE(sqrt2_recip > 0.70 && sqrt2_recip < 0.71);
+    EXPECT_TRUE((sqrt2_recip > 0.70) && (sqrt2_recip < 0.71));
 
     double volatile pi_recip = constants::pi_recip<double>();
-    EXPECT_TRUE(constants::pi<double>() * pi_recip > 0.999);
+    EXPECT_TRUE((constants::pi<double>() * pi_recip) > 0.999);
 
     double volatile e_recip = constants::e_recip<double>();
-    EXPECT_TRUE(constants::e<double>() * e_recip > 0.999);
+    EXPECT_TRUE((constants::e<double>() * e_recip) > 0.999);
 
     double volatile two_pi_recip = constants::two_pi_recip<double>();
-    EXPECT_TRUE(constants::two_pi<double>() * two_pi_recip > 0.999);
+    EXPECT_TRUE((constants::two_pi<double>() * two_pi_recip) > 0.999);
 
     double volatile recip_48k = constants::recip_48k<double>();
-    EXPECT_TRUE(recip_48k > 2.08e-5 && recip_48k < 2.09e-5);
+    EXPECT_TRUE((recip_48k > 2.08e-5) && (recip_48k < 2.09e-5));
 
     double volatile recip_96k = constants::recip_96k<double>();
-    EXPECT_TRUE(recip_96k > 1.04e-5 && recip_96k < 1.05e-5);
+    EXPECT_TRUE((recip_96k > 1.04e-5) && (recip_96k < 1.05e-5));
 }
 
 TEST(dsp_constants_rt, float_pi)
 {
     float volatile pi = constants::pi<float>();
-    EXPECT_TRUE(pi > 3.14f && pi < 3.15f);
+    EXPECT_TRUE((pi > 3.14f) && (pi < 3.15f));
 }
 
 //

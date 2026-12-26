@@ -49,7 +49,7 @@ class OscMessage
     void set_address(std::string_view addr) { address_ = std::string{addr}; }
 
     /// Check if the address pattern is valid (starts with '/')
-    [[nodiscard]] auto has_valid_address() const noexcept -> bool { return !address_.empty() && address_[0] == '/'; }
+    [[nodiscard]] auto has_valid_address() const noexcept -> bool { return (!address_.empty()) && (address_[0] == '/'); }
 
     //===
     // Arguments

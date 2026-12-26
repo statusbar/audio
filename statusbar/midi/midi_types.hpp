@@ -119,14 +119,14 @@ class MidiMessage
         return count < 0 ? 1 : 1 + count;
     }
 
-    [[nodiscard]] constexpr auto is_note_on() const -> bool { return type() == status::note_on && data2_ > 0; }
+    [[nodiscard]] constexpr auto is_note_on() const -> bool { return (type() == status::note_on) && (data2_ > 0); }
 
     [[nodiscard]] constexpr auto is_note_off() const -> bool
     {
-        return type() == status::note_off || (type() == status::note_on && data2_ == 0);
+        return (type() == status::note_off) || ((type() == status::note_on) && (data2_ == 0));
     }
 
-    [[nodiscard]] constexpr auto is_channel_message() const -> bool { return status_ >= 0x80 && status_ < 0xF0; }
+    [[nodiscard]] constexpr auto is_channel_message() const -> bool { return (status_ >= 0x80) && (status_ < 0xF0); }
 
     [[nodiscard]] constexpr auto is_system_message() const -> bool { return status_ >= 0xF0; }
 

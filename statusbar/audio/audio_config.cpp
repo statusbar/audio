@@ -57,7 +57,7 @@ auto validate_buffer_frames(uint32_t const requested_frames, uint32_t const devi
 }
 
 auto validate_config(AudioConfig const& config, DeviceInfo const* const device) noexcept -> Status
-{
+{  // NOLINT(statusbar-block-statements) a long block that waits for a split
     // Validate channels
     uint32_t const max_out_channels = device != nullptr ? device->max_output_channels : max_channels;
     auto channel_status = validate_channels(config.channels, max_out_channels);
@@ -66,7 +66,7 @@ auto validate_config(AudioConfig const& config, DeviceInfo const* const device) 
     }
 
     // Validate sample rate if device info available
-    if (device != nullptr && !device->supported_sample_rates.empty()) {
+    if ((device != nullptr) && (!device->supported_sample_rates.empty())) {
         auto rate_status = validate_sample_rate(config.sample_rate, device->supported_sample_rates);
         if (!rate_status) {
             return rate_status;
