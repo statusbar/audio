@@ -63,6 +63,22 @@ class Bw64Writer
     [[nodiscard]] auto is_open() const noexcept -> bool { return file_ != nullptr; }
 
   private:
+    /// Note the path and the format of the file just opened, with no
+    /// sample frames written yet.
+    auto note_opened(std::string const& path, Params const& params) -> void;
+
+    /// Write the RIFF header and the bext, fmt and data chunk headers,
+    /// noting where the two sizes patched at close stand. False when a
+    /// write fails.
+    [[nodiscard]] auto write_header_chunks(Params const& params) -> bool;
+
+    /// Work out the RIFF and data sizes from the file's length and patch
+    /// both into the open file.
+    [[nodiscard]] auto patch_sizes() -> Status;
+
+    /// Write the RIFF size and the data size at their offsets.
+    [[nodiscard]] auto write_sizes(uint32_t riff_bytes, uint32_t data_bytes) -> Status;
+
     std::unique_ptr<std::FILE, int (*)(std::FILE*)> file_;
     std::string path_;
     uint32_t sample_rate_{0};

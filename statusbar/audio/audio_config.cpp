@@ -57,7 +57,7 @@ auto validate_buffer_frames(uint32_t const requested_frames, uint32_t const devi
 }
 
 auto validate_config(AudioConfig const& config, DeviceInfo const* const device) noexcept -> Status
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+{
     // Validate channels
     uint32_t const max_out_channels = device != nullptr ? device->max_output_channels : max_channels;
     auto channel_status = validate_channels(config.channels, max_out_channels);
@@ -74,12 +74,7 @@ auto validate_config(AudioConfig const& config, DeviceInfo const* const device) 
     }
 
     // Validate buffer size
-    auto buffer_status = validate_buffer_frames(config.buffer_frames);
-    if (!buffer_status) {
-        return buffer_status;
-    }
-
-    return success();
+    return validate_buffer_frames(config.buffer_frames);
 }
 
 auto validate_input_config(AudioConfig const& config, DeviceInfo const& device) noexcept -> Status

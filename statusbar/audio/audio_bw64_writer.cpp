@@ -90,6 +90,138 @@ auto current_datetime() -> DateTime
     return dt;
 }
 
+// Write the RIFF header with a placeholder for the RIFF size, and note the
+// placeholder's offset.
+auto write_riff_header(std::FILE* f, long& size_offset) -> bool
+{
+    if (!write_fourcc(f, "RIFF")) {
+        return false;
+    }
+    size_offset = std::ftell(f);
+    if (!write_u32_le(f, 0)) {  // placeholder
+        return false;
+    }
+    return write_fourcc(f, "WAVE");
+}
+
+// Size of bext chunk body: 602 fixed bytes + coding_history, padded to
+// even length (RIFF chunks are word-aligned).
+auto bext_body_size(std::string const& coding_history) -> uint32_t
+{
+    size_t const coding_len = coding_history.size();
+    size_t const coding_padded = coding_len + (coding_len & 1U);
+    return static_cast<uint32_t>(BEXT_FIXED_SIZE + coding_padded);
+}
+
+// Write the bext chunk's text fields: description, originator, originator
+// reference, and the date and time of origination, which is now.
+auto write_bext_text_fields(std::FILE* f, Bw64Writer::Params const& params) -> bool
+{
+    DateTime const dt = current_datetime();
+    if (!write_padded_ascii(f, params.description, 256)) {
+        return false;
+    }
+    if (!write_padded_ascii(f, params.originator, 32)) {
+        return false;
+    }
+    if (!write_padded_ascii(f, params.originator_ref, 32)) {
+        return false;
+    }
+    if (!fwrite_exact(f, dt.date_buf, 10)) {
+        return false;
+    }
+    return fwrite_exact(f, dt.time_buf, 8);
+}
+
+// Write the bext chunk's time reference and version, and the fields after
+// them that stay zero.
+auto write_bext_binary_fields(std::FILE* f, uint64_t time_reference) -> bool
+{
+    uint32_t const time_ref_low = static_cast<uint32_t>(time_reference & 0xFFFFFFFFU);
+    uint32_t const time_ref_high = static_cast<uint32_t>((time_reference >> 32) & 0xFFFFFFFFU);
+    if ((!write_u32_le(f, time_ref_low)) || (!write_u32_le(f, time_ref_high))) {
+        return false;
+    }
+    if (!write_u16_le(f, BEXT_VERSION)) {
+        return false;
+    }
+    // UMID (64 bytes), LoudnessValue/Range/Peaks (5 x 2 bytes), Reserved (180 bytes)
+    // all zero.
+    std::array<uint8_t, 64 + 2 + 2 + 2 + 2 + 2 + 180> bext_trailing{};
+    return fwrite_exact(f, bext_trailing.data(), bext_trailing.size());
+}
+
+// Write the bext chunk's coding history, padded to even length.
+auto write_coding_history(std::FILE* f, std::string const& coding_history) -> bool
+{
+    size_t const coding_len = coding_history.size();
+    if (coding_len > 0) {
+        if (!fwrite_exact(f, coding_history.data(), coding_len)) {
+            return false;
+        }
+        if ((coding_len & 1U) != 0) {
+            uint8_t const pad_byte = 0;
+            if (!fwrite_exact(f, &pad_byte, 1)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// Write the bext chunk.
+auto write_bext_chunk(std::FILE* f, Bw64Writer::Params const& params) -> bool
+{
+    if (!write_fourcc(f, "bext")) {
+        return false;
+    }
+    if (!write_u32_le(f, bext_body_size(params.coding_history))) {
+        return false;
+    }
+    if (!write_bext_text_fields(f, params)) {
+        return false;
+    }
+    if (!write_bext_binary_fields(f, params.time_reference)) {
+        return false;
+    }
+    return write_coding_history(f, params.coding_history);
+}
+
+// Write the fmt chunk (WAVE_FORMAT_IEEE_FLOAT, 16-byte body).
+auto write_fmt_chunk(std::FILE* f, uint32_t sample_rate, uint16_t channel_count) -> bool
+{
+    if (!write_fourcc(f, "fmt ")) {
+        return false;
+    }
+    if (!write_u32_le(f, FMT_CHUNK_BODY)) {
+        return false;
+    }
+    uint32_t const byte_rate = static_cast<uint32_t>(sample_rate) * channel_count * 4U;
+    uint16_t const block_align = static_cast<uint16_t>(channel_count * 4U);
+    if ((!write_u16_le(f, WAVE_FORMAT_IEEE_FLOAT)) || (!write_u16_le(f, channel_count)) || (!write_u32_le(f, sample_rate)) ||
+        (!write_u32_le(f, byte_rate)) || (!write_u16_le(f, block_align)) || (!write_u16_le(f, 32))) {
+        return false;
+    }
+    return true;
+}
+
+// Write the data chunk's header with a placeholder for the data size, and
+// note the placeholder's offset.
+auto write_data_header(std::FILE* f, long& size_offset) -> bool
+{
+    if (!write_fourcc(f, "data")) {
+        return false;
+    }
+    size_offset = std::ftell(f);
+    return write_u32_le(f, 0);  // placeholder
+}
+
+// Seek to an offset and write a 32-bit size there.
+auto patch_u32_le(std::FILE* f, long offset, uint32_t v) -> bool
+{
+    return (std::fseek(f, offset, SEEK_SET) == 0) && write_u32_le(f, v);
+}
+
 }  // namespace
 
 Bw64Writer::Bw64Writer()
@@ -98,119 +230,48 @@ Bw64Writer::Bw64Writer()
 
 Bw64Writer::~Bw64Writer() = default;
 
-auto Bw64Writer::open(std::string const& path, Params const& params) -> Status
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    if ((params.channel_count == 0) || (params.sample_rate == 0)) {
-        return failure(std::make_error_code(std::errc::invalid_argument));
-    }
-
-    auto deleter = +[](std::FILE* p) -> int { return p == nullptr ? 0 : std::fclose(p); };
-    file_ = decltype(file_){std::fopen(path.c_str(), "wb"), deleter};
-    if (!file_) {
-        return failure(std::make_error_code(std::errc::permission_denied));
-    }
-
+auto Bw64Writer::note_opened(std::string const& path, Params const& params) -> void
+{
     path_ = path;
     sample_rate_ = params.sample_rate;
     channel_count_ = params.channel_count;
     total_sample_frames_ = 0;
+}
 
-    // Size of bext chunk body: 602 fixed bytes + coding_history, padded to
-    // even length (RIFF chunks are word-aligned).
-    size_t const coding_len = params.coding_history.size();
-    size_t const coding_padded = coding_len + (coding_len & 1U);
-    uint32_t const bext_body_size = static_cast<uint32_t>(BEXT_FIXED_SIZE + coding_padded);
+auto Bw64Writer::write_header_chunks(Params const& params) -> bool
+{
+    if (!write_riff_header(file_.get(), riff_size_offset_)) {
+        return false;
+    }
+    if (!write_bext_chunk(file_.get(), params)) {
+        return false;
+    }
+    if (!write_fmt_chunk(file_.get(), sample_rate_, channel_count_)) {
+        return false;
+    }
+    return write_data_header(file_.get(), data_size_offset_);
+}
 
-    // RIFF header
-    if (!write_fourcc(file_.get(), "RIFF")) {
-        return failure(std::make_error_code(std::errc::io_error));
-    }
-    riff_size_offset_ = std::ftell(file_.get());
-    if (!write_u32_le(file_.get(), 0)) {  // placeholder
-        return failure(std::make_error_code(std::errc::io_error));
-    }
-    if (!write_fourcc(file_.get(), "WAVE")) {
-        return failure(std::make_error_code(std::errc::io_error));
-    }
-
-    // bext chunk
-    if (!write_fourcc(file_.get(), "bext")) {
-        return failure(std::make_error_code(std::errc::io_error));
-    }
-    if (!write_u32_le(file_.get(), bext_body_size)) {
-        return failure(std::make_error_code(std::errc::io_error));
-    }
-    DateTime const dt = current_datetime();
-    if (!write_padded_ascii(file_.get(), params.description, 256)) {
-        return failure(std::make_error_code(std::errc::io_error));
-    }
-    if (!write_padded_ascii(file_.get(), params.originator, 32)) {
-        return failure(std::make_error_code(std::errc::io_error));
-    }
-    if (!write_padded_ascii(file_.get(), params.originator_ref, 32)) {
-        return failure(std::make_error_code(std::errc::io_error));
-    }
-    if (!fwrite_exact(file_.get(), dt.date_buf, 10)) {
-        return failure(std::make_error_code(std::errc::io_error));
-    }
-    if (!fwrite_exact(file_.get(), dt.time_buf, 8)) {
-        return failure(std::make_error_code(std::errc::io_error));
-    }
-    uint32_t const time_ref_low = static_cast<uint32_t>(params.time_reference & 0xFFFFFFFFU);
-    uint32_t const time_ref_high = static_cast<uint32_t>((params.time_reference >> 32) & 0xFFFFFFFFU);
-    if ((!write_u32_le(file_.get(), time_ref_low)) || (!write_u32_le(file_.get(), time_ref_high))) {
-        return failure(std::make_error_code(std::errc::io_error));
-    }
-    if (!write_u16_le(file_.get(), BEXT_VERSION)) {
-        return failure(std::make_error_code(std::errc::io_error));
-    }
-    // UMID (64 bytes), LoudnessValue/Range/Peaks (5 x 2 bytes), Reserved (180 bytes)
-    // all zero.
-    std::array<uint8_t, 64 + 2 + 2 + 2 + 2 + 2 + 180> bext_trailing{};
-    if (!fwrite_exact(file_.get(), bext_trailing.data(), bext_trailing.size())) {
-        return failure(std::make_error_code(std::errc::io_error));
-    }
-    if (coding_len > 0) {
-        if (!fwrite_exact(file_.get(), params.coding_history.data(), coding_len)) {
-            return failure(std::make_error_code(std::errc::io_error));
-        }
-        if ((coding_len & 1U) != 0) {
-            uint8_t const pad_byte = 0;
-            if (!fwrite_exact(file_.get(), &pad_byte, 1)) {
-                return failure(std::make_error_code(std::errc::io_error));
-            }
-        }
+auto Bw64Writer::open(std::string const& path, Params const& params) -> Status
+{
+    if ((params.channel_count == 0) || (params.sample_rate == 0)) {
+        return failure(std::make_error_code(std::errc::invalid_argument));
     }
 
-    // fmt chunk (WAVE_FORMAT_IEEE_FLOAT, 16-byte body)
-    if (!write_fourcc(file_.get(), "fmt ")) {
-        return failure(std::make_error_code(std::errc::io_error));
-    }
-    if (!write_u32_le(file_.get(), FMT_CHUNK_BODY)) {
-        return failure(std::make_error_code(std::errc::io_error));
-    }
-    uint32_t const byte_rate = static_cast<uint32_t>(sample_rate_) * channel_count_ * 4U;
-    uint16_t const block_align = static_cast<uint16_t>(channel_count_ * 4U);
-    if ((!write_u16_le(file_.get(), WAVE_FORMAT_IEEE_FLOAT)) || (!write_u16_le(file_.get(), channel_count_)) ||
-        (!write_u32_le(file_.get(), sample_rate_)) || (!write_u32_le(file_.get(), byte_rate)) ||
-        (!write_u16_le(file_.get(), block_align)) || (!write_u16_le(file_.get(), 32))) {
-        return failure(std::make_error_code(std::errc::io_error));
+    file_ = decltype(file_){std::fopen(path.c_str(), "wb"), +[](std::FILE* p) -> int { return p == nullptr ? 0 : std::fclose(p); }};
+    if (!file_) {
+        return failure(std::make_error_code(std::errc::permission_denied));
     }
 
-    // data chunk header
-    if (!write_fourcc(file_.get(), "data")) {
+    note_opened(path, params);
+    if (!write_header_chunks(params)) {
         return failure(std::make_error_code(std::errc::io_error));
     }
-    data_size_offset_ = std::ftell(file_.get());
-    if (!write_u32_le(file_.get(), 0)) {  // placeholder
-        return failure(std::make_error_code(std::errc::io_error));
-    }
-
     return success();
 }
 
 auto Bw64Writer::write_samples(std::span<float const> interleaved) -> Status
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
+{
     if (!file_) {
         return failure(std::make_error_code(std::errc::bad_file_descriptor));
     }
@@ -221,23 +282,31 @@ auto Bw64Writer::write_samples(std::span<float const> interleaved) -> Status
         return success();
     }
 
-    size_t const n_bytes = interleaved.size() * sizeof(float);
-    if (!fwrite_exact(file_.get(), interleaved.data(), n_bytes)) {
+    if (!fwrite_exact(file_.get(), interleaved.data(), interleaved.size() * sizeof(float))) {
         return failure(std::make_error_code(std::errc::io_error));
     }
     total_sample_frames_ += interleaved.size() / channel_count_;
     return success();
 }
 
-auto Bw64Writer::close() -> Status
-{  // NOLINT(statusbar-block-statements) a long block that waits for a split
-    if (!file_) {
-        return success();
+auto Bw64Writer::write_sizes(uint32_t riff_bytes, uint32_t data_bytes) -> Status
+{
+    // Patch RIFF size
+    if (!patch_u32_le(file_.get(), riff_size_offset_, riff_bytes)) {
+        return failure(std::make_error_code(std::errc::io_error));
     }
 
+    // Patch data size
+    if (!patch_u32_le(file_.get(), data_size_offset_, data_bytes)) {
+        return failure(std::make_error_code(std::errc::io_error));
+    }
+    return success();
+}
+
+auto Bw64Writer::patch_sizes() -> Status
+{
     long const end_pos = std::ftell(file_.get());
     if (end_pos < 0) {
-        file_.reset();
         return failure(std::make_error_code(std::errc::io_error));
     }
 
@@ -245,26 +314,20 @@ auto Bw64Writer::close() -> Status
     uint64_t const riff_bytes = static_cast<uint64_t>(end_pos) - 8ULL;
 
     if ((data_bytes > 0xFFFFFFFFULL) || (riff_bytes > 0xFFFFFFFFULL)) {
-        file_.reset();
         return failure(std::make_error_code(std::errc::file_too_large));
     }
+    return write_sizes(static_cast<uint32_t>(riff_bytes), static_cast<uint32_t>(data_bytes));
+}
 
-    // Patch RIFF size
-    if ((std::fseek(file_.get(), riff_size_offset_, SEEK_SET) != 0) ||
-        (!write_u32_le(file_.get(), static_cast<uint32_t>(riff_bytes)))) {
-        file_.reset();
-        return failure(std::make_error_code(std::errc::io_error));
+auto Bw64Writer::close() -> Status
+{
+    if (!file_) {
+        return success();
     }
 
-    // Patch data size
-    if ((std::fseek(file_.get(), data_size_offset_, SEEK_SET) != 0) ||
-        (!write_u32_le(file_.get(), static_cast<uint32_t>(data_bytes)))) {
-        file_.reset();
-        return failure(std::make_error_code(std::errc::io_error));
-    }
-
+    auto const patched = patch_sizes();
     file_.reset();
-    return success();
+    return patched;
 }
 
 }  // namespace statusbar::audio
