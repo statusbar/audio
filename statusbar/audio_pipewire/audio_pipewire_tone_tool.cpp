@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <numbers>
+#include <optional>
 #include <print>
 #include <string>
 #include <string_view>
@@ -35,6 +36,9 @@ namespace {
 
 constexpr int64_t NS_PER_SECOND = 1'000'000'000;
 constexpr double SAMPLE_RATE = 48'000.0;
+constexpr double MOST_CHANNELS = 64.0;
+constexpr double MOST_BLOCK_FRAMES = 65'536.0;
+constexpr double MOST_PPM = 100'000.0;
 
 std::atomic<bool> g_interrupted{false};
 
@@ -55,11 +59,35 @@ struct Options
     bool usage{false};
 };
 
+/// @p number as a count from 1 to @p most; nullopt for a number outside that, a NaN among them.
+[[nodiscard]] auto count_of(double const number, double const most) -> std::optional<int32_t>
+{
+    if ((number >= 1.0) && (number <= most)) {
+        return static_cast<int32_t>(number);
+    }
+    return std::nullopt;
+}
+
+/// Keep an option's count, or ask for the usage text when the option gave none.
+void take_count(Options& options, int32_t& count, std::optional<int32_t> const given)
+{
+    count = given.value_or(count);
+    options.usage = options.usage || (!given);
+}
+
+/// Whether the client's wake period can be worked out for an offset of @p ppm. A NaN is refused.
+[[nodiscard]] auto ppm_allowed(double const ppm) -> bool
+{
+    return (ppm >= -MOST_PPM) && (ppm <= MOST_PPM);
+}
+
 void take_tone(Options& options, std::string_view const name, double const number)
 {
     options.frequency = (name == "--frequency") ? number : options.frequency;
     options.level_db = (name == "--level-db") ? number : options.level_db;
-    options.channels = (name == "--channels") ? static_cast<int32_t>(number) : options.channels;
+    if (name == "--channels") {
+        take_count(options, options.channels, count_of(number, MOST_CHANNELS));
+    }
 }
 
 void take(Options& options, std::string_view const name, char const* const value)
@@ -67,7 +95,9 @@ void take(Options& options, std::string_view const name, char const* const value
     double const number = std::strtod(value, nullptr);
     options.ppm = (name == "--ppm") ? number : options.ppm;
     options.seconds = (name == "--seconds") ? number : options.seconds;
-    options.block_frames = (name == "--block-frames") ? static_cast<int32_t>(number) : options.block_frames;
+    if (name == "--block-frames") {
+        take_count(options, options.block_frames, count_of(number, MOST_BLOCK_FRAMES));
+    }
     options.target = (name == "--target") ? std::string{value} : options.target;
     take_tone(options, name, number);
 }
@@ -94,6 +124,7 @@ void take(Options& options, std::string_view const name, char const* const value
         }
         take(options, name, argv[i + 1]);
     }
+    options.usage = options.usage || (!ppm_allowed(options.ppm));
     return options;
 }
 
