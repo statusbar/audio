@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // The checks of what an audio server or a device hands a stream: a chunk's place in its plane,
-// and a delay in ticks.
+// the samples of an interleaved period, and a delay in ticks.
 
 #include "statusbar/audio/audio_server_values.hpp"
 
@@ -60,6 +60,15 @@ TEST(audio_server_values, a_plane_holds_a_cycle_only_when_its_chunk_has_the_fram
     EXPECT_TRUE(chunk_holds(shorter, 1024, FLOAT_BYTES));
     EXPECT_FALSE(chunk_holds(outside, 0, FLOAT_BYTES));
     EXPECT_TRUE(chunk_holds(whole, 0, FLOAT_BYTES));
+}
+
+TEST(audio_server_values, a_period_no_32_bit_index_reaches_is_refused)
+{
+    EXPECT_EQ(interleaved_samples(1024, 8), std::optional<uint32_t>{8192});
+    EXPECT_EQ(interleaved_samples(0, 8), std::optional<uint32_t>{0});
+    EXPECT_EQ(interleaved_samples(0x10000, 0xFFFF), std::optional<uint32_t>{0xFFFF0000U});
+    EXPECT_FALSE(interleaved_samples(0x10000, 0x10000).has_value());
+    EXPECT_FALSE(interleaved_samples(0xFFFFFFFFU, 2).has_value());
 }
 
 TEST(audio_server_values, a_delay_in_ticks_becomes_nanoseconds)

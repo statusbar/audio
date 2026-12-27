@@ -4,9 +4,9 @@
 // SPDX-License-Identifier: MIT
 
 // Checks of the numbers an audio server or a device hands a stream, each done before any
-// arithmetic on the number: where a chunk of samples lies in its plane, and a delay counted in
-// ticks of a rate. Nothing here names a server's own types, so every build compiles these and
-// tests them.
+// arithmetic on the number: where a chunk of samples lies in its plane, how many samples an
+// interleaved period has, and a delay counted in ticks of a rate. Nothing here names a server's
+// own types, so every build compiles these and tests them.
 
 #include "statusbar/safe_arith/safe_arith.hpp"
 
@@ -50,6 +50,16 @@ struct PlaneChunk
 {
     auto const held = chunk_frames(chunk, sample_bytes);
     return held.has_value() && (*held >= frames);
+}
+
+/// The samples in a period of @p frames interleaved frames of @p channels channels; nullopt when
+/// a 32-bit index cannot reach every one of them.
+[[nodiscard]] constexpr auto interleaved_samples(uint32_t const frames, uint32_t const channels) noexcept -> std::optional<uint32_t>
+{
+    if (!can_multiply(frames, channels)) {
+        return std::nullopt;
+    }
+    return frames * channels;
 }
 
 /// A delay of @p ticks, each tick @p num / @p denom of a second, in nanoseconds. nullopt when

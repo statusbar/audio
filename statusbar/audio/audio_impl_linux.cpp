@@ -203,13 +203,23 @@ struct AudioLoopParams
     double sample_rate;      // Sample rate as double for time calculations
 };
 
+// Whether a period's frame count fits the callback API's uint32_t frames parameter, and the
+// period's interleaved samples the 32-bit index the conversion loops count with
+auto period_fits(snd_pcm_uframes_t period_frames, uint32_t channels) -> bool
+{
+    if (period_frames > std::numeric_limits<uint32_t>::max()) {
+        return false;
+    }
+    return interleaved_samples(static_cast<uint32_t>(period_frames), channels).has_value();
+}
+
 // Compute audio loop parameters from negotiated ALSA settings
 // Returns nullopt if any parameter is invalid
 auto make_audio_loop_params(snd_pcm_uframes_t period_frames, uint32_t channels, uint32_t sample_rate, snd_pcm_format_t format)
     -> std::optional<AudioLoopParams>
 {
-    // Validate period_size fits in uint32_t (callback API uses uint32_t frames parameter)
-    if (period_frames > std::numeric_limits<uint32_t>::max()) {
+    // Validate period_size fits the callback API and the conversion loops
+    if (!period_fits(period_frames, channels)) {
         return std::nullopt;
     }
 
