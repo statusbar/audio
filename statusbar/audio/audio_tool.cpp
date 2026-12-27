@@ -20,6 +20,7 @@
 #include "statusbar/config/config.hpp"
 #include "statusbar/dsp/dsp.hpp"
 #include "statusbar/status/status.hpp"
+#include "statusbar/text/text_number.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -60,10 +61,9 @@ struct Config
     double duration{0.0};  // 0 = unlimited (until Ctrl-C)
 };
 
-auto build_arg_specs(Config& cfg) -> statusbar::args::ArgumentSpecs
+/// The options for what the tool does and with which devices and file.
+void add_device_options(statusbar::args::ArgumentSpecs& specs, Config& cfg)
 {
-    statusbar::args::ArgumentSpecs specs;
-
     specs.add_choice(
         "mode", "Operation mode", {"record", "play", "passthrough"}, "record", [&](auto v) { cfg.mode = std::string{v}; });
     specs.add_device("device", "Audio device (name or 'default')", "default", [&](auto v) { cfg.device = std::string{v}; });
@@ -72,17 +72,27 @@ auto build_arg_specs(Config& cfg) -> statusbar::args::ArgumentSpecs
     });
     specs.add_file(
         "file", "Raw audio file path (32-bit float, native endian)", "audio.raw", [&](auto v) { cfg.file = std::string{v}; });
+}
+
+/// The options for the audio's rate, channels and period.
+void add_format_options(statusbar::args::ArgumentSpecs& specs, Config& cfg)
+{
     specs.add_choice(
         "sample-rate",
         "Sample rate in Hz",
         {"8000", "11025", "16000", "22050", "32000", "44100", "48000", "88200", "96000", "192000"},
         "48000",
-        [&](auto v) { cfg.sample_rate = static_cast<uint32_t>(std::stoul(std::string{v})); });
+        [&](auto v) { cfg.sample_rate = statusbar::text::whole_number<uint32_t>(v).value_or(cfg.sample_rate); });
     specs.add<uint32_t>("channels", "Number of channels", 1, [&](auto v) { cfg.channels = v; });
     specs.add_choice(
         "buffer-frames", "Buffer size in frames", {"64", "128", "256", "512", "1024", "2048", "4096"}, "512", [&](auto v) {
-            cfg.buffer_frames = static_cast<uint32_t>(std::stoul(std::string{v}));
+            cfg.buffer_frames = statusbar::text::whole_number<uint32_t>(v).value_or(cfg.buffer_frames);
         });
+}
+
+/// The options for the filter that passthrough mode runs.
+void add_filter_options(statusbar::args::ArgumentSpecs& specs, Config& cfg)
+{
     specs.add_choice(
         "filter",
         "Filter type for passthrough mode",
@@ -92,10 +102,23 @@ auto build_arg_specs(Config& cfg) -> statusbar::args::ArgumentSpecs
     specs.add<double>("cutoff", "Filter cutoff/center frequency in Hz", 1000.0, [&](auto v) { cfg.cutoff = v; });
     specs.add<double>("q", "Filter Q factor (0.707 = Butterworth)", 0.707, [&](auto v) { cfg.q = v; });
     specs.add<double>("gain-db", "Gain in dB (for peak, shelf, and gain filters)", 0.0, [&](auto v) { cfg.gain_db = v; });
+}
+
+/// The options for the ring between the threads and for how long the tool runs.
+void add_run_options(statusbar::args::ArgumentSpecs& specs, Config& cfg)
+{
     specs.add<uint32_t>(
         "ring-frames", "Ring buffer size in frames (0 = auto: buffer-frames * 16)", 0, [&](auto v) { cfg.ring_frames = v; });
     specs.add<double>("duration", "Recording duration in seconds (0 = until Ctrl-C)", 0.0, [&](auto v) { cfg.duration = v; });
+}
 
+auto build_arg_specs(Config& cfg) -> statusbar::args::ArgumentSpecs
+{
+    statusbar::args::ArgumentSpecs specs;
+    add_device_options(specs, cfg);
+    add_format_options(specs, cfg);
+    add_filter_options(specs, cfg);
+    add_run_options(specs, cfg);
     return specs;
 }
 

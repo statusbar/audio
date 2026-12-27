@@ -12,6 +12,7 @@
 #include "statusbar/ltc/ltc.hpp"
 #include "statusbar/status/status.hpp"
 #include "statusbar/status/throw_or_abort.hpp"
+#include "statusbar/text/text_number.hpp"
 
 #include <algorithm>
 #include <array>
@@ -122,11 +123,9 @@ void info(bool quiet, std::format_string<Args...> fmt, Args&&... args)
     }
 }
 
-/// Build argument specifications with bindings to populate Config struct
-auto build_arg_specs(Config& config) -> statusbar::args::ArgumentSpecs
+/// The options for the timecode that is generated: where it starts, its rates and how long it runs.
+void add_timecode_options(statusbar::args::ArgumentSpecs& specs, Config& config)
 {
-    statusbar::args::ArgumentSpecs specs;
-
     // String: timecode
     specs.add<std::string_view>(
         "timecode", "Start timecode in HH:MM:SS:FF format", "00:00:00:00", [&](auto v) { config.start_timecode = std::string{v}; });
@@ -141,14 +140,18 @@ auto build_arg_specs(Config& config) -> statusbar::args::ArgumentSpecs
         config.frame_rate = *rate;
     });
 
-    // Choice: sample rate (parsed as integer from string choice)
+    // Choice: sample rate. Each value on the list is a whole number, and only a value on the list arrives.
     specs.add_choice("rate", "Audio sample rate", {"44100", "48000", "96000"}, "48000", [&](auto v) {
-        config.sample_rate = static_cast<uint32_t>(std::stoul(std::string{v}));
+        config.sample_rate = statusbar::text::whole_number<uint32_t>(v).value_or(config.sample_rate);
     });
 
     // Float: duration
     specs.add<double>("duration", "Duration in seconds", 10.0, [&](auto v) { config.duration_seconds = v; });
+}
 
+/// The options for the file that is written and the edges of its signal.
+void add_output_options(statusbar::args::ArgumentSpecs& specs, Config& config)
+{
     // File: output
     specs.add_file("output", "Output filename", "ltc_output.raw", [&](auto v) { config.output_file = std::string{v}; });
 
@@ -166,7 +169,11 @@ auto build_arg_specs(Config& config) -> statusbar::args::ArgumentSpecs
 
     // Float: rise time
     specs.add<double>("rise-time", "Rise/fall time in microseconds (25-250)", 40.0, [&](auto v) { config.rise_time_us = v; });
+}
 
+/// The options for playing the timecode and for what the tool prints.
+void add_playback_options(statusbar::args::ArgumentSpecs& specs, Config& config)
+{
     // Flag: play audio
     specs.add_flag("play", "Play audio through speakers", [&](auto v) { config.play_audio = v; });
 
@@ -184,7 +191,15 @@ auto build_arg_specs(Config& config) -> statusbar::args::ArgumentSpecs
 
     // Flag: quiet
     specs.add_flag("quiet", "Suppress generation info output", [&](auto v) { config.quiet = v; });
+}
 
+/// Build argument specifications with bindings to populate Config struct
+auto build_arg_specs(Config& config) -> statusbar::args::ArgumentSpecs
+{
+    statusbar::args::ArgumentSpecs specs;
+    add_timecode_options(specs, config);
+    add_output_options(specs, config);
+    add_playback_options(specs, config);
     return specs;
 }
 

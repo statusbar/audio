@@ -13,6 +13,7 @@
 #include "statusbar/audio/audio_types.hpp"
 #include "statusbar/audio_pipewire/audio_pipewire.hpp"
 #include "statusbar/status/status.hpp"
+#include "statusbar/text/text_number.hpp"
 
 #include <array>
 #include <atomic>
@@ -90,16 +91,29 @@ void take_tone(Options& options, std::string_view const name, double const numbe
     }
 }
 
-void take(Options& options, std::string_view const name, char const* const value)
+void take_number(Options& options, std::string_view const name, double const number)
 {
-    double const number = std::strtod(value, nullptr);
     options.ppm = (name == "--ppm") ? number : options.ppm;
     options.seconds = (name == "--seconds") ? number : options.seconds;
     if (name == "--block-frames") {
         take_count(options, options.block_frames, count_of(number, MOST_BLOCK_FRAMES));
     }
-    options.target = (name == "--target") ? std::string{value} : options.target;
     take_tone(options, name, number);
+}
+
+/// Keep one option. Every option but --target is a number; a value that is not one asks for the usage text.
+void take(Options& options, std::string_view const name, char const* const value)
+{
+    if (name == "--target") {
+        options.target = std::string{value};
+        return;
+    }
+    auto const number = statusbar::text::real_number(value);
+    if (!number) {
+        options.usage = true;
+        return;
+    }
+    take_number(options, name, *number);
 }
 
 [[nodiscard]] auto known(std::string_view const name) -> bool
