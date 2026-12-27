@@ -9,6 +9,7 @@
 #include "statusbar/midi/midi_error.hpp"
 #include "statusbar/midi/midi_meta.hpp"
 #include "statusbar/midi/midi_types.hpp"
+#include "statusbar/safe_arith/safe_arith.hpp"
 #include "statusbar/status/status.hpp"
 
 #include <cstddef>
@@ -23,9 +24,16 @@ namespace {
 // SMF multi-byte fields are big-endian; ieee::doublet_t / quadlet_t convert to
 // host on read, span_load fills their bytes. Bounds are checked first (span_load
 // asserts on a short span).
+/// Whether @p count bytes from @p offset end at or before @p end. No sum is
+/// formed: a count read from the file can be anything up to 2^32 - 1.
+auto has_bytes(size_t offset, size_t count, size_t end) -> bool
+{
+    return (offset <= end) && (count <= (end - offset));
+}
+
 auto read_u16(std::span<uint8_t const> data, size_t& offset) -> StatusValue<uint16_t>
 {
-    if ((offset + 2) > data.size()) {
+    if (!has_bytes(offset, 2, data.size())) {
         return failure(MidiError::unexpected_eof);
     }
     statusbar::ieee::doublet_t d{};
@@ -36,7 +44,7 @@ auto read_u16(std::span<uint8_t const> data, size_t& offset) -> StatusValue<uint
 
 auto read_u32(std::span<uint8_t const> data, size_t& offset) -> StatusValue<uint32_t>
 {
-    if ((offset + 4) > data.size()) {
+    if (!has_bytes(offset, 4, data.size())) {
         return failure(MidiError::unexpected_eof);
     }
     statusbar::ieee::quadlet_t q{};
@@ -56,7 +64,7 @@ auto read_event_body(std::span<uint8_t const> data, size_t& offset, size_t track
         on_error(MidiError::invalid_vlq);
         return std::nullopt;
     }
-    if ((offset + len.value()) > track_end_offset) {
+    if (!has_bytes(offset, len.value(), track_end_offset)) {
         on_error(MidiError::unexpected_eof);
         return std::nullopt;
     }
@@ -270,6 +278,18 @@ auto read_mthd_fields(std::span<uint8_t const> data, size_t& offset) -> StatusVa
     return fields;
 }
 
+/// Step past the bytes an MThd chunk of @p mthd_len bytes, six or more, holds
+/// beyond its three fields; false when the data ends before the chunk does.
+auto skip_mthd_extra(std::span<uint8_t const> data, size_t& offset, uint32_t mthd_len) -> bool
+{
+    size_t const extra = mthd_len - 6;
+    if (!has_bytes(offset, extra, data.size())) {
+        return false;
+    }
+    offset += extra;
+    return true;
+}
+
 /// Read the MThd chunk and step past any bytes it holds beyond its three
 /// fields.
 auto read_mthd(std::span<uint8_t const> data, size_t& offset) -> StatusValue<MthdFields>
@@ -282,8 +302,8 @@ auto read_mthd(std::span<uint8_t const> data, size_t& offset) -> StatusValue<Mth
     if (!fields.has_value()) {
         return failure(fields.error());
     }
-    if (mthd_len.value() > 6) {
-        offset += mthd_len.value() - 6;
+    if (!skip_mthd_extra(data, offset, mthd_len.value())) {
+        return failure(MidiError::unexpected_eof);
     }
     return fields;
 }
@@ -300,7 +320,7 @@ auto read_track_end(std::span<uint8_t const> data, size_t& offset) -> StatusValu
     if (!mtrk_len.has_value()) {
         return failure(MidiError::unexpected_eof);
     }
-    if ((offset + mtrk_len.value()) > data.size()) {
+    if (!has_bytes(offset, mtrk_len.value(), data.size())) {
         return failure(MidiError::unexpected_eof);
     }
     return offset + mtrk_len.value();
@@ -340,6 +360,12 @@ auto read_track_event(std::span<uint8_t const> data, size_t& offset, TrackState&
     auto const delta = detail::read_vlq(data, offset);
     if (!delta.has_value()) {
         cb.on_error(MidiError::invalid_vlq);
+        return false;
+    }
+    // A tick total past what MidiTick holds ends the track's read: no later
+    // event is given an earlier time.
+    if (!can_add(track.abs_time, delta.value())) {
+        cb.on_error(MidiError::malformed_file);
         return false;
     }
     track.abs_time += delta.value();

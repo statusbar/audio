@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 using namespace statusbar::midi;
 using namespace statusbar;
@@ -1545,6 +1546,67 @@ TEST(midi_matrix, note_numbers_above_127_touch_nothing)
     EXPECT_EQ(matrix.note_count(0, 60), uint8_t{1});
     EXPECT_EQ(matrix.note_count(0, 0xFF), uint8_t{0});
     EXPECT_EQ(matrix.note_count(16, 60), uint8_t{0});
+}
+
+TEST(midi_file_safety, mthd_length_past_the_file_is_refused)
+{
+    // An MThd chunk that says it is 4 GiB long, in a file of fourteen bytes
+    // that declares no tracks.
+    uint8_t const huge[] = {'M', 'T', 'h', 'd', 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x01, 0xE0};
+    auto const refused = read_midi_file(std::span<uint8_t const>(huge), MidiFileCallbacks{});
+    EXPECT_TRUE(is_failure(refused));
+    EXPECT_TRUE(is_failure(refused) && (refused.error() == make_error_code(MidiError::unexpected_eof)));
+
+    // One byte more than the three fields, and the file ends at the fields.
+    uint8_t const one_more[] = {'M', 'T', 'h', 'd', 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x01, 0xE0};
+    EXPECT_TRUE(is_failure(read_midi_file(std::span<uint8_t const>(one_more), MidiFileCallbacks{})));
+
+    // The same chunk with its seventh byte there is read.
+    uint8_t const whole[] = {'M', 'T', 'h', 'd', 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x01, 0xE0, 0x00};
+    EXPECT_TRUE(is_success(read_midi_file(std::span<uint8_t const>(whole), MidiFileCallbacks{})));
+}
+
+TEST(midi_file_safety, tick_total_past_32_bits_ends_the_track)
+{
+    // Seventeen note-ons, each the largest delta a VLQ holds after the one
+    // before. Sixteen of them reach 0xFFFFFFF0 ticks; the seventeenth would
+    // pass what MidiTick holds.
+    std::vector<uint8_t> file{'M',  'T',  'h',  'd', 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00,
+                              0x01, 0x01, 0xE0, 'M', 'T',  'r',  'k',  0x00, 0x00, 0x00, 17 * 7};
+    for (int i = 0; i < 17; ++i) {
+        file.insert(file.end(), {0xFF, 0xFF, 0xFF, 0x7F, 0x90, 0x3C, 0x40});
+    }
+    int messages = 0;
+    int errors = 0;
+    MidiTick last_time = 0;
+    bool went_back = false;
+    MidiError last_error{};
+    MidiFileCallbacks cb;
+    cb.on_message = [&](MidiTick time, MidiMessage const&) {
+        ++messages;
+        went_back = went_back || (time < last_time);
+        last_time = time;
+    };
+    cb.on_error = [&](MidiError e) {
+        ++errors;
+        last_error = e;
+    };
+    (void)read_midi_file(std::span<uint8_t const>(file), cb);
+    EXPECT_EQ(messages, 16);
+    EXPECT_EQ(last_time, MidiTick{0xFFFFFFF0U});
+    EXPECT_FALSE(went_back);
+    EXPECT_EQ(errors, 1);
+    EXPECT_TRUE(last_error == MidiError::malformed_file);
+}
+
+TEST(midi_file_safety, mtrk_length_of_all_ones_is_refused)
+{
+    uint8_t const bad[] = {
+        'M',  'T', 'h', 'd', 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x01, 0x01,
+        0xE0, 'M', 'T', 'r', 'k',  0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0x2F, 0x00,
+    };
+    auto const refused = read_midi_file(std::span<uint8_t const>(bad), MidiFileCallbacks{});
+    EXPECT_TRUE(is_failure(refused) && (refused.error() == make_error_code(MidiError::unexpected_eof)));
 }
 
 TEST_MAIN(statusbar_midi, midi_test)

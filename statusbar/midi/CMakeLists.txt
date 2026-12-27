@@ -12,6 +12,7 @@ statusbar_add_module(
   midi_processor.cpp
   DEPS
   statusbar::buffer
+  statusbar::safe_arith
   statusbar::status
   TESTS
   midi_test.cpp)
