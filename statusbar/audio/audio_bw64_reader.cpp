@@ -96,11 +96,12 @@ struct Ds64
         return malformed();
     }
     Ds64 ds64{.riff_size = le64(body, 0), .data_size = le64(body, 8), .sample_count = le64(body, 16)};
-    size_t const table_bytes = static_cast<size_t>(le32(body, 24)) * DS64_ENTRY_SIZE;
-    if ((DS64_FIXED_SIZE + table_bytes) > body.size()) {
+    // The table length is compared as a count of entries, so no product of it is formed first.
+    size_t const entries = le32(body, 24);
+    if (entries > ((body.size() - DS64_FIXED_SIZE) / DS64_ENTRY_SIZE)) {
         return malformed();
     }
-    ds64.table = body.subspan(DS64_FIXED_SIZE, table_bytes);
+    ds64.table = body.subspan(DS64_FIXED_SIZE, entries * DS64_ENTRY_SIZE);
     return ds64;
 }
 

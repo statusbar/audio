@@ -332,6 +332,22 @@ TEST(bw64_reader, malformed_structures)
     }
 }
 
+TEST(bw64_reader, a_ds64_table_longer_than_its_chunk_is_malformed)
+{
+    auto const malformed = statusbar::audio::make_error_code(AudioError::MalformedFile);
+    auto const data = pcm16_stereo(10);
+    // Two entries declared, one there. Then a count whose product with the entry size is 8 more
+    // than 2^32: in 32 bits it would pass for a table of 8 octets.
+    for (uint32_t const declared : {2U, 0x15555556U, 0xFFFFFFFFU}) {
+        FileBuilder b;
+        b.riff("RF64");
+        b.chunk("ds64", 28 + 12).u64(0).u64(data.size()).u64(10).u32(declared).fourcc("axml").u64(6);
+        b.fmt16(1, 2, 48000, 16).chunk("data", 0xFFFFFFFFU).raw(data);
+        auto const file = b.bytes();
+        EXPECT_EQ(parse_bw64(file).error(), malformed);
+    }
+}
+
 TEST(bw64_reader, unsupported_sample_formats)
 {
     auto const unsupported = statusbar::audio::make_error_code(AudioError::UnsupportedFormat);
