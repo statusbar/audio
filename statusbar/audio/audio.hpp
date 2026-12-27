@@ -17,6 +17,7 @@
 #include "statusbar/audio/audio_rate_match_loop.hpp"
 #include "statusbar/audio/audio_rate_matched_ring.hpp"
 #include "statusbar/audio/audio_ring.hpp"
+#include "statusbar/audio/audio_server_values.hpp"
 #include "statusbar/audio/audio_stream.hpp"
 #include "statusbar/audio/audio_timing.hpp"
 #include "statusbar/audio/audio_types.hpp"

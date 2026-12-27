@@ -39,6 +39,7 @@ statusbar_add_module(
   audio_rate_match_loop_test.cpp
   audio_rate_matched_ring_test.cpp
   audio_render_thread_test.cpp
+  audio_server_values_test.cpp
   audio_test.cpp
   audio_bw64_writer_test.cpp
   audio_bw64_reader_test.cpp

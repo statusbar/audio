@@ -5,6 +5,7 @@
 
 #include "statusbar/audio/audio_callback_holder.hpp"
 #include "statusbar/audio/audio_error.hpp"
+#include "statusbar/audio/audio_server_values.hpp"
 #include "statusbar/audio/audio_types.hpp"
 #include "statusbar/realtime/realtime_clock.hpp"
 #include "statusbar/realtime/realtime_scaled_rate.hpp"
@@ -72,6 +73,18 @@ constexpr std::array<Layout, 9> LAYOUTS{
     bool const channels_allowed = (config.channels >= 1) && (config.channels <= MAX_CHANNELS);
     bool const format_allowed = (config.format == SampleFormat::Float32) && config.non_interleaved;
     return channels_allowed && format_allowed && (config.buffer_frames >= 1);
+}
+
+/// Where PipeWire says the samples it captured lie in a plane.
+[[nodiscard]] auto captured_chunk(spa_data const& data) -> PlaneChunk
+{
+    return PlaneChunk{.maxsize = data.maxsize, .offset = data.chunk->offset, .size = data.chunk->size};
+}
+
+/// A whole plane, which is what a playback cycle may fill.
+[[nodiscard]] auto whole_plane(spa_data const& data) -> PlaneChunk
+{
+    return PlaneChunk{.maxsize = data.maxsize, .offset = 0, .size = data.maxsize};
 }
 
 /// Holds a thread loop's lock for a scope.
@@ -383,10 +396,14 @@ void PipewireStreamEngine::process() noexcept
 
 auto PipewireStreamEngine::cycle_frames(pw_buffer const& buffer) const noexcept -> uint32_t
 {
+    if (buffer.buffer->n_datas == 0) {
+        return 0;
+    }
     spa_data const& first = buffer.buffer->datas[0];
     uint32_t const room = first.maxsize / SAMPLE_BYTES;
     if (capture()) {
-        return std::min(first.chunk->size / SAMPLE_BYTES, room);
+        // A chunk that does not lie inside its plane gives the cycle no frames.
+        return chunk_frames(captured_chunk(first), SAMPLE_BYTES).value_or(0);
     }
     // What the resampler asks for this cycle; a stream with no suggestion fills the buffer.
     bool const asked = (buffer.requested != 0) && (buffer.requested < room);
@@ -400,11 +417,12 @@ auto PipewireStreamEngine::map(spa_buffer const& buffer, uint32_t const frames) 
     }
     for (uint32_t i = 0; i < buffer.n_datas; ++i) {
         spa_data const& data = buffer.datas[i];
-        if (data.data == nullptr) {
+        PlaneChunk const chunk = capture() ? captured_chunk(data) : whole_plane(data);
+        // Every plane has to hold the cycle's frames: the callback reads or writes that many in each.
+        if ((data.data == nullptr) || (!chunk_holds(chunk, frames, SAMPLE_BYTES))) {
             return 0;
         }
-        uint32_t const offset = capture() ? std::min(data.chunk->offset, data.maxsize) : 0;
-        channels_[i] = static_cast<float*>(SPA_PTROFF(data.data, offset, void));
+        channels_[i] = static_cast<float*>(SPA_PTROFF(data.data, chunk.offset, void));
     }
     buffer_frames_.store(buffer.datas[0].maxsize / SAMPLE_BYTES, std::memory_order_relaxed);
     return frames;
