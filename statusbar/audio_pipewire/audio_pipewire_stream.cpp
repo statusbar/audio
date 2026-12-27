@@ -15,7 +15,6 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
-#include <cstdlib>
 #include <limits>
 #include <memory>
 #include <span>
@@ -33,8 +32,6 @@ constexpr uint32_t MAX_CHANNELS = SPA_AUDIO_MAX_CHANNELS;
 constexpr uint32_t SAMPLE_BYTES = sizeof(float);
 constexpr int START_WAIT_SECONDS = 3;
 constexpr int64_t RATE_NEVER_GIVEN = std::numeric_limits<int64_t>::min();
-constexpr int64_t MOST_DELAY_TICKS = int64_t{1} << 31;
-constexpr int64_t NS_PER_SECOND = 1'000'000'000;
 
 /// Linked by the session manager, buffers mapped, and the callback on the realtime data thread.
 constexpr auto CONNECT_FLAGS =
@@ -501,12 +498,12 @@ void PipewireStreamEngine::read_time() noexcept
     if (pw_stream_get_time_n(stream_, &time, sizeof(time)) < 0) {
         return;
     }
-    if ((time.rate.denom == 0) || (std::abs(time.delay) > MOST_DELAY_TICKS)) {
+    // A report whose delay or count cannot be held is left out: what the last good one said stays.
+    auto const delay_ns = ticks_to_ns(time.delay, time.rate.num, time.rate.denom);
+    if ((!delay_ns) || (!signed_count(time.buffered))) {
         return;
     }
-    int64_t const delay_ns =
-        (time.delay * NS_PER_SECOND * static_cast<int64_t>(time.rate.num)) / static_cast<int64_t>(time.rate.denom);
-    graph_delay_ns_.store(delay_ns, std::memory_order_relaxed);
+    graph_delay_ns_.store(*delay_ns, std::memory_order_relaxed);
     resampler_frames_.store(static_cast<int64_t>(time.buffered), std::memory_order_relaxed);
 }
 

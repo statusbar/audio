@@ -27,6 +27,7 @@ statusbar_add_module(
   ${_audio_sources}
   DEPS
   statusbar-dsp
+  statusbar::safe_arith
   statusbar::status
   statusbar::itc
   statusbar::realtime
