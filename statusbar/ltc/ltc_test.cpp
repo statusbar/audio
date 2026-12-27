@@ -16,6 +16,8 @@
 #include <cstdint>
 #include <ctime>
 #include <expected>
+#include <limits>
+#include <optional>
 #include <print>
 #include <span>
 #include <system_error>
@@ -1786,6 +1788,52 @@ TEST(generator, all_sample_rates)
             }
         }
     }
+}
+
+TEST(ltc_run_limits, a_duration_is_above_zero_finite_and_no_more_than_a_leap_year)
+{
+    EXPECT_TRUE(run_seconds_allowed(10.0));
+    EXPECT_TRUE(run_seconds_allowed(0.001));
+    EXPECT_TRUE(run_seconds_allowed(MOST_RUN_SECONDS));
+    EXPECT_FALSE(run_seconds_allowed(0.0));
+    EXPECT_FALSE(run_seconds_allowed(-1.0));
+    EXPECT_FALSE(run_seconds_allowed(MOST_RUN_SECONDS + 1.0));
+    EXPECT_FALSE(run_seconds_allowed(1e30));
+    EXPECT_FALSE(run_seconds_allowed(std::numeric_limits<double>::infinity()));
+    EXPECT_FALSE(run_seconds_allowed(std::numeric_limits<double>::quiet_NaN()));
+}
+
+TEST(ltc_run_limits, the_longest_run_fits_the_frame_and_sample_counts)
+{
+    // The fastest frame rate at the highest sample rate: the products the generator forms for a
+    // run of MOST_RUN_SECONDS stay far inside 64 bits.
+    Generator const gen(Generator::SampleRate::Rate_96000, FrameRate::Rate_30_NDF, 40.0);
+    uint64_t const frames = static_cast<uint64_t>((MOST_RUN_SECONDS * 30.0) + 0.5);
+    EXPECT_EQ(frames, uint64_t{948'672'000});
+    EXPECT_EQ(gen.samples_for_frames(frames), uint64_t{948'672'000} * 3200U);
+}
+
+TEST(ltc_run_limits, a_rise_time_is_from_25_to_250_microseconds)
+{
+    EXPECT_TRUE(rise_time_allowed(25.0));
+    EXPECT_TRUE(rise_time_allowed(250.0));
+    EXPECT_FALSE(rise_time_allowed(24.9));
+    EXPECT_FALSE(rise_time_allowed(250.1));
+    EXPECT_FALSE(rise_time_allowed(std::numeric_limits<double>::quiet_NaN()));
+    EXPECT_FALSE(rise_time_allowed(std::numeric_limits<double>::infinity()));
+}
+
+TEST(ltc_run_limits, a_wav_header_says_only_what_32_bits_hold)
+{
+    EXPECT_EQ(wav16_mono_data_octets(0), std::optional<uint32_t>{0});
+    EXPECT_EQ(wav16_mono_data_octets(480'000), std::optional<uint32_t>{960'000});
+    // The most: data and the 36 octets of header come to 0xFFFFFFFE.
+    EXPECT_EQ(wav16_mono_data_octets(2'147'483'629), std::optional<uint32_t>{4'294'967'258U});
+    EXPECT_FALSE(wav16_mono_data_octets(2'147'483'630).has_value());
+    // 50000 s at 48 kHz, whose octet count wraps to 505032704 in 32 bits.
+    EXPECT_FALSE(wav16_mono_data_octets(2'400'000'000).has_value());
+    EXPECT_FALSE(wav16_mono_data_octets(uint64_t{1} << 32).has_value());
+    EXPECT_FALSE(wav16_mono_data_octets(std::numeric_limits<uint64_t>::max()).has_value());
 }
 
 // Main test runner function required by create_test_sourcelist

@@ -12,6 +12,8 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <optional>
 #include <vector>
 
 namespace statusbar::ltc {
@@ -127,5 +129,34 @@ class Generator
     size_t rise_time_samples_;      // Rise/fall time in samples (SMPTE 12M: 25-250µs)
     float last_level_ = 1.0F;       // Biphase signal level carried across frames for continuity
 };
+
+/// The longest run a duration option may ask of the generator or of a player, in seconds: 366
+/// days. Frame and sample counts of a run this long fit their types with room to spare.
+constexpr double MOST_RUN_SECONDS = 366.0 * 86400.0;
+
+/// Whether @p seconds is a run the generator and the players take: above zero and no more than
+/// MOST_RUN_SECONDS. A NaN is neither.
+[[nodiscard]] constexpr auto run_seconds_allowed(double const seconds) noexcept -> bool
+{
+    return (seconds > 0.0) && (seconds <= MOST_RUN_SECONDS);
+}
+
+/// Whether @p microseconds is a rise time SMPTE 12M allows, 25 to 250. A NaN is not.
+[[nodiscard]] constexpr auto rise_time_allowed(double const microseconds) noexcept -> bool
+{
+    return (microseconds >= 25.0) && (microseconds <= 250.0);
+}
+
+/// The octets of sample data in a 16-bit mono WAV file of @p samples samples; nullopt when the
+/// 32-bit sizes in the file's header cannot say that many.
+[[nodiscard]] constexpr auto wav16_mono_data_octets(uint64_t const samples) noexcept -> std::optional<uint32_t>
+{
+    // The RIFF size is the data and the 36 octets of header that follow the size itself.
+    constexpr uint64_t MOST_SAMPLES = (uint64_t{std::numeric_limits<uint32_t>::max()} - 36U) / 2U;
+    if (samples > MOST_SAMPLES) {
+        return std::nullopt;
+    }
+    return static_cast<uint32_t>(samples * 2U);
+}
 
 }  // namespace statusbar::ltc

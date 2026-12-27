@@ -62,8 +62,8 @@ struct Config
 /// Write a minimal WAV file header for 16-bit mono PCM
 /// @param out Output stream (must be seekable)
 /// @param sample_rate Sample rate in Hz
-/// @param num_samples Number of samples (will be written to header)
-void write_wav_header(std::ostream& out, uint32_t sample_rate, uint32_t num_samples)
+/// @param data_size Octets of sample data, as wav16_mono_data_octets() gave them
+void write_wav_header(std::ostream& out, uint32_t sample_rate, uint32_t data_size)
 {
     // WAV format constants
     uint16_t constexpr num_channels = 1;
@@ -71,7 +71,6 @@ void write_wav_header(std::ostream& out, uint32_t sample_rate, uint32_t num_samp
     uint32_t constexpr bytes_per_sample = bits_per_sample / 8;
     uint32_t const byte_rate = sample_rate * num_channels * bytes_per_sample;
     uint16_t constexpr block_align = num_channels * bytes_per_sample;
-    uint32_t const data_size = num_samples * bytes_per_sample;
     uint32_t const file_size = 36 + data_size;  // RIFF header size - 8 + data_size
     uint32_t constexpr fmt_size = 16;           // PCM format size
     uint16_t constexpr audio_format = 1;        // PCM
@@ -267,8 +266,8 @@ void write_ltc_file(
     // The WAV header carries the exact sample count: frames at a fractional
     // rate (29.97) alternate between two lengths, so it is not a multiple of
     // samples_per_frame().
-    if (is_wav) {
-        write_wav_header(output, config.sample_rate, static_cast<uint32_t>(gen.samples_for_frames(total_frames)));
+    if (auto const octets = statusbar::ltc::wav16_mono_data_octets(gen.samples_for_frames(total_frames)); is_wav && octets) {
+        write_wav_header(output, config.sample_rate, *octets);
     }
 
     FrameSink sink(output, is_wav, gen.samples_per_frame());
@@ -306,8 +305,14 @@ void report_generated_file(Config const& config)
     }
 }
 
-// Generate LTC to file
-int generate_to_file(Config const& config, statusbar::ltc::Generator& gen, statusbar::ltc::Timecode tc, size_t total_frames)
+// Whether the output format can describe a run of @p samples samples
+bool format_can_hold(Config const& config, uint64_t samples)
+{
+    return (config.format != OutputFormat::Wav16) || statusbar::ltc::wav16_mono_data_octets(samples).has_value();
+}
+
+// Open the output file and write the run to it
+int write_output_file(Config const& config, statusbar::ltc::Generator& gen, statusbar::ltc::Timecode tc, size_t total_frames)
 {
     std::ofstream output(config.output_file, std::ios::binary);
     if (!output) {
@@ -319,6 +324,16 @@ int generate_to_file(Config const& config, statusbar::ltc::Generator& gen, statu
     output.close();
     report_generated_file(config);
     return 0;
+}
+
+// Generate LTC to file, unless the run is longer than the file's format can describe
+int generate_to_file(Config const& config, statusbar::ltc::Generator& gen, statusbar::ltc::Timecode tc, size_t total_frames)
+{
+    if (!format_can_hold(config, gen.samples_for_frames(total_frames))) {
+        std::println(stderr, "Error: --duration is too long for a WAV file, whose header holds 4 GiB at most");
+        return 1;
+    }
+    return write_output_file(config, gen, tc, total_frames);
 }
 
 // The real clocks and sleep_for, for the players
@@ -445,14 +460,14 @@ bool parse_sample_rate(Config const& config, statusbar::ltc::Generator::SampleRa
 bool validate_rise_time_and_duration(Config const& config)
 {
     // Validate rise time
-    if ((config.rise_time_us < 25.0) || (config.rise_time_us > 250.0)) {
+    if (!statusbar::ltc::rise_time_allowed(config.rise_time_us)) {
         std::println(stderr, "Error: Rise time must be between 25 and 250 microseconds");
         return false;
     }
 
     // Validate duration
-    if (config.duration_seconds <= 0.0) {
-        std::println(stderr, "Error: Duration must be positive");
+    if (!statusbar::ltc::run_seconds_allowed(config.duration_seconds)) {
+        std::println(stderr, "Error: --duration must be positive and no more than 31622400 seconds");
         return false;
     }
 
