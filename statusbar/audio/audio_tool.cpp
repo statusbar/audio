@@ -26,8 +26,10 @@
 #include <cmath>
 #include <csignal>
 #include <cstdio>
+#include <optional>
 #include <print>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -113,6 +115,21 @@ void print_usage(char const* program_name, statusbar::args::ArgumentSpecs const&
     std::println("Press Ctrl-C to stop.");
     std::println("");
     statusbar::config::default_print_usage(program_name, specs);
+}
+
+/// The largest ring --ring-frames may ask for: about six minutes at 48 kHz.
+constexpr uint32_t MOST_RING_FRAMES = uint32_t{1} << 24;
+
+/// What is wrong with an option no mode can run with; nullopt when every option can be used.
+auto refused_option(Config const& cfg) -> std::optional<std::string_view>
+{
+    if (!validate_channels(cfg.channels, max_channels)) {
+        return "--channels must be from 1 to 64";
+    }
+    if (cfg.ring_frames > MOST_RING_FRAMES) {
+        return "--ring-frames must be no more than 16777216";
+    }
+    return std::nullopt;
 }
 
 auto to_sample_rate(uint32_t rate) -> SampleRate
@@ -374,7 +391,13 @@ int run_play(Config const& cfg)
     std::fseek(fp, 0, SEEK_END);
     long const file_size = std::ftell(fp);
     std::fseek(fp, 0, SEEK_SET);
-    uint64_t const total_file_frames = static_cast<uint64_t>(file_size) / (sizeof(float) * cfg.channels);
+    auto const frames_in_file = raw_float_file_frames(file_size, cfg.channels);
+    if (!frames_in_file) {
+        std::println(stderr, "Error: Cannot read the size of '{}'", cfg.file);
+        std::fclose(fp);
+        return 1;
+    }
+    uint64_t const total_file_frames = *frames_in_file;
 
     std::println("Playing");
     std::println("  Device:      {} ({} ch, {:.0f} Hz)", out_dev->name, out_channels, actual_rate);
@@ -803,9 +826,13 @@ void print_relevant_devices(std::string const& mode)
     std::println("");
 }
 
-/// Show the devices the mode uses, then run the mode
+/// Refuse an option no mode can run with; otherwise show the devices the mode uses, then run the mode
 int show_devices_and_run(Config const& cfg)
 {
+    if (auto const refused = refused_option(cfg); refused) {
+        std::println(stderr, "Error: {}", *refused);
+        return 1;
+    }
     print_relevant_devices(cfg.mode);
 
     if (cfg.mode == "record") {

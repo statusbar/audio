@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <vector>
 
 namespace statusbar::audio {
@@ -126,6 +127,21 @@ constexpr uint32_t max_channels = 64;
 [[nodiscard]] constexpr auto bytes_per_frame(AudioConfig const& config) noexcept -> uint32_t
 {
     return bytes_per_sample(config.format) * config.channels;
+}
+
+/// The whole frames in a raw file of @p file_octets octets that holds 32-bit float samples for
+/// @p channels channels. nullopt for a size below zero, which is what a size query that failed
+/// reports, and for a channel count outside min_channels to max_channels.
+[[nodiscard]] constexpr auto raw_float_file_frames(int64_t const file_octets, uint32_t const channels) noexcept
+    -> std::optional<uint64_t>
+{
+    if ((channels < min_channels) || (channels > max_channels)) {
+        return std::nullopt;
+    }
+    if (file_octets < 0) {
+        return std::nullopt;
+    }
+    return static_cast<uint64_t>(file_octets) / (uint64_t{sizeof(float)} * channels);
 }
 
 }  // namespace statusbar::audio

@@ -9,6 +9,8 @@
 
 #include <cstdint>
 #include <expected>
+#include <limits>
+#include <optional>
 #include <print>
 #include <system_error>
 #include <vector>
@@ -521,5 +523,25 @@ TEST(audio_config_edge, mono_configuration)
 }
 
 // Test runner
+
+TEST(audio_config_edge, raw_file_frames_refuse_a_channel_count_no_stream_has)
+{
+    EXPECT_EQ(raw_float_file_frames(1024, 1), std::optional<uint64_t>{256});
+    EXPECT_EQ(raw_float_file_frames(1024, 2), std::optional<uint64_t>{128});
+    EXPECT_EQ(raw_float_file_frames(1023, 2), std::optional<uint64_t>{127});
+    EXPECT_EQ(raw_float_file_frames(0, 64), std::optional<uint64_t>{0});
+    EXPECT_FALSE(raw_float_file_frames(1024, 0).has_value());
+    EXPECT_FALSE(raw_float_file_frames(1024, 65).has_value());
+    EXPECT_FALSE(raw_float_file_frames(1024, 0xFFFFFFFFU).has_value());
+    // 2^30 channels of four octets each: the divisor would be zero in 32 bits.
+    EXPECT_FALSE(raw_float_file_frames(1024, 0x40000000U).has_value());
+}
+
+TEST(audio_config_edge, raw_file_frames_refuse_a_size_below_zero)
+{
+    EXPECT_FALSE(raw_float_file_frames(-1, 2).has_value());
+    EXPECT_FALSE(raw_float_file_frames(std::numeric_limits<int64_t>::min(), 1).has_value());
+    EXPECT_EQ(raw_float_file_frames(std::numeric_limits<int64_t>::max(), 1), std::optional<uint64_t>{0x1FFFFFFFFFFFFFFFULL});
+}
 
 TEST_MAIN(statusbar_audio, audio_config_test)
